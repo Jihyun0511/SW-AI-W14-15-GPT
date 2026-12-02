@@ -29,6 +29,18 @@ text
 
 설명:
 
+이 과제의 전체 흐름은 **“텍스트를 다음 token 예측 문제로 바꾸고, GPT로 학습한 뒤, 같은 backbone을 문장 분류에 재사용하는 것”**으로 요약할 수 있다.
+
+1. **Tokenization**: NSMC 리뷰 텍스트를 UTF-8 byte 단위에서 시작하는 byte-level BPE로 인코딩해 정수 token ID sequence로 바꾼다. 특수 token 4개와 byte token 256개 위에 merge를 학습해 vocabulary를 만든다.
+2. **Dataset**: token ID sequence를 일정 길이(`max_length`)의 창으로 자르고, 각 창의 input과 한 칸 뒤로 민 target을 만든다. GPT는 input의 각 위치에서 다음 token을 맞히는 문제를 학습한다.
+3. **Embedding**: token ID를 token embedding으로, 위치 index를 position embedding으로 바꾸고 둘을 더해 `(B, T, C)` 표현을 만든다. 같은 token이라도 위치가 다르면 다른 벡터가 된다.
+4. **Attention**: causal multi-head self-attention이 각 위치에서 앞쪽 token들만 참고해 문맥을 가중합한다. Q/K/V로 관련도를 계산하고, 미래 위치는 mask로 가린다. 이 계산을 head 여러 개가 병렬로 수행한 뒤 합친다.
+5. **TransformerBlock**: attention 결과와 입력을 residual로 더하고, LayerNorm과 FeedForward(4배 확장 → GELU → 축소)를 거친다. 이 block을 N번 쌓아 문맥 표현을 점점 추상화한다.
+6. **Loss/Generation**: `final_norm`과 `out_head`를 거쳐 vocabulary 크기의 logits `(B, T, V)`를 만들고, target과의 cross entropy로 다음 token 예측을 학습한다. 생성할 때는 마지막 위치의 logits에서 token 하나를 골라 붙이고, 다시 앞에서부터 계산하는 것을 반복한다.
+7. **Classification**: 사전 학습한 GPT의 `out_head`를 `(emb_dim → 2)` Linear로 교체하고, 마지막 TransformerBlock과 `final_norm`만 다시 학습한다. 리뷰의 오른쪽 padding을 제외한 마지막 유효 token 위치의 logits `(B, 2)`로 긍/부정을 분류한다.
+
+결국 하나의 GPT backbone이 사전 학습에서는 **언어 모델**로, 미세 튜닝에서는 **분류기**로 재사용된다. 사전 학습의 목표가 “다음 token 맞히기”라면, 분류의 목표는 “리뷰 전체의 감성 맞히기”로 바뀌는 셈이다.
+
 ---
 
 ## 2. 핵심 구현
