@@ -70,13 +70,13 @@ text
 
 | 규모 | vocab | context | parameter 수 | step | 실행 범위 | train loss 변화 | validation loss 변화 |
 |---|---:|---:|---:|---:|---|---|---|
-| Smoke | 300 | 32 | | | | | |
+| Smoke | 300 | 32 | 140,160 | 67 | 1 epoch, train 270 samples, val 55 samples, local MPS | 5.750 → 4.556 | 5.802 → 4.434 |
 | Light | 1000 | 64 | | | | | |
 | Basic | 3000 | 128 | | | | | |
 
-- 실행 환경 (로컬 CPU / Colab GPU 등):
-- loss curve: (이미지 첨부)
-- 완료한 가장 큰 규모의 생성 예시 (prompt, 생성 방식, 결과):
+- 실행 환경 (로컬 CPU / Colab GPU 등): 로컬 macOS Apple Silicon(MPS), Python 3.12.16, torch 2.15.0
+- loss curve: `data/loss_smoke.png`
+- 완료한 가장 큰 규모의 생성 예시 (prompt, 생성 방식, 결과): Smoke, prompt `"이 영화는"`, `generate_text_simple` greedy 40 tokens → `이 영화는� �������� ��� ������ ...`. Smoke는 5천 자·1 epoch라 생성 품질이 낮은 것이 정상이며, pipeline 연결 검증용으로 실행했다.
 - 감성 분류 실행 조건 (backbone, 데이터 수, max_length, epoch):
 - 감성 분류 loss, 관찰 정확도, 예측 예시:
 
