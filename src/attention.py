@@ -66,17 +66,12 @@ class MultiHeadAttention(nn.Module):
         b, num_tokens, d_in = x.shape
         num_heads, head_dim = self.num_heads, self.head_dim
 
-        queries = self.W_query(x)
-        keys = self.W_key(x)
-        values = self.W_value(x)
+        def split_heads(t):
+            return t.view(b, num_tokens, num_heads, head_dim).transpose(1,2)
 
-        queries = queries.view(b, num_tokens, num_heads, head_dim)
-        keys = keys.view(b, num_tokens, num_heads, head_dim)
-        values = values.view(b, num_tokens, num_heads, head_dim)
-
-        queries = queries.transpose(1,2)
-        keys = keys.transpose(1,2)
-        values = values.transpose(1,2)
+        queries = split_heads(self.W_query(x))
+        keys = split_heads(self.W_key(x))
+        values = split_heads(self.W_value(x))
 
         if causal_mask is True:
             mask = self.mask.bool()[:num_tokens, :num_tokens]
@@ -92,7 +87,8 @@ class MultiHeadAttention(nn.Module):
 
         if return_attention_weights is True:
             return (context, weights)
-        return context
+        else: 
+            return context
 
 
 
