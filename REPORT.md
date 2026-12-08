@@ -97,7 +97,7 @@ Basic backbone, val 2,000 / test 5,000개 고정, lr 5e-4. 기본은 3 epoch.
 - head만 학습하면 58.28%로 underfit했다. 마지막 block+final_norm을 함께 조정하는 것이 중요했다.
 - 20k 조건 test: precision [0.716, 0.687], recall [0.654, 0.745], F1 [0.684, 0.715], confusion matrix [[1621, 857], [643, 1879]].
 - 5 epoch + best-val checkpoint는 72.02%로, epoch를 늘리되 마지막 epoch가 아니라 **val loss가 가장 좋은 시점**을 고르는 것이 도움이 됐다.
-- **mean pooling(마지막 token 대신 모든 non-pad token의 hidden state 평균)이 75.20%로 가장 좋았다.** 감성 신호가 마지막 token 하나에만 집중되지 않고 리뷰 전체에 분포한다는 것을 보여준다. test precision [0.786, 0.726], recall [0.687, 0.816], F1 [0.733, 0.768], confusion matrix [[1703, 775], [465, 2057]].
+- **mean pooling(마지막 위치만 쓰지 않고 모든 non-pad 위치의 2-class logits을 평균)이 75.20%로 가장 좋았다.** 각 token 위치의 분류 점수를 평균내어 리뷰 전체의 감성 신호를 모은다. test precision [0.786, 0.726], recall [0.687, 0.816], F1 [0.733, 0.768], confusion matrix [[1703, 775], [465, 2057]].
 - 마지막 2 block을 학습하면 71.52%로, 마지막 block만 학습한 70.00%와 큰 차이는 없었다. 파라미터를 더 학습한다고 항상 좋아지는 것은 아니다.
 - 27k 리뷰 tokenize에 170.5초(Basic BPE encode). 학습은 4k 22.7초 / 20k 103.0초 / head-only 77.5초 / 5 epoch 168.0초 / mean pooling 83.2초 / last-2-block 115.3초(MPS).
 
