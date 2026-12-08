@@ -101,6 +101,39 @@ Basic backbone, val 2,000 / test 5,000개 고정, lr 5e-4. 기본은 3 epoch.
 - 마지막 2 block을 학습하면 71.52%로, 마지막 block만 학습한 70.00%와 큰 차이는 없었다. 파라미터를 더 학습한다고 항상 좋아지는 것은 아니다.
 - 27k 리뷰 tokenize에 170.5초(Basic BPE encode). 학습은 4k 22.7초 / 20k 103.0초 / head-only 77.5초 / 5 epoch 168.0초 / mean pooling 83.2초 / last-2-block 115.3초(MPS).
 
+### 추가 실험 — 데이터 50k·epoch·pooling
+
+Basic backbone, val 5,000 / test 5,000 고정, mean pooling(non-pad 위치 logits 평균), lr 5e-4.
+
+| 조건 | train | epoch | val acc | test acc | balanced acc |
+|---|---:|---:|---:|---:|---:|
+| 마지막 block | 20,000 | 3 | 72.98% | 75.20% | 75.14% |
+| 마지막 block, best-val | 20,000 | 5 | 76.36% | 77.00% | 77.05% |
+| 마지막 block | 50,000 | 3 | 77.36% | 78.62% | 78.58% |
+| **마지막 block, best-val** | **50,000** | **5** | **78.80%** | **80.34%** | **80.29%** |
+| full fine-tuning | 20,000 | 3 | 74.12% | 75.60% | 75.63% |
+| mean hidden | 20,000 | 3 | 72.98% | 75.20% | 75.14% |
+
+- 20k→50k: 77.00%→78.62% (+1.62%p). 3→5 epoch + best-val: 78.62%→80.34% (+1.72%p).
+- full fine-tuning은 75.60%로 부분 학습(75.20%)보다 조금 높았지만 50k 조합에는 못 미쳤다. labeled 데이터가 적을 때는 전체를 학습해도 이득이 제한적이다.
+- mean hidden과 mean logits은 **완전히 같은 결과**였다. out_head가 bias 없는 선형층이라 `mean_t(W·h_t) = W·mean_t(h_t)`이기 때문이다. pooling 자체를 바꾸려면 비선형 head나 학습 가능한 pooling이 필요하다.
+- 50k 최고 조건 test: precision [0.837, 0.777], recall [0.749, 0.857], F1 [0.791, 0.815], confusion matrix [[1856, 622], [361, 2161]].
+- tokenize 60k 리뷰 394.7초. 학습은 20k 3ep 89.9초 / 20k 5ep 148.8초 / 50k 3ep 209.1초 / 50k 5ep 348.0초 / full FT 166.5초(MPS).
+
+### 추가 실험 — LM 사전 학습 연장
+
+Basic LM을 2 epoch에서 12, 32 epoch까지 이어서 학습하고, 각 backbone으로 분류(20k, mean pooling, 3 epoch)를 비교했다.
+
+| LM epoch | LM val loss | 분류 val acc | 분류 test acc |
+|---:|---:|---:|---:|
+| 2 (기본) | 6.806 | 72.98% | 75.20% |
+| 12 | 5.595 | 77.90% | 78.82% |
+| 32 | 5.607 | 77.95% | 78.12% |
+
+- LM loss 6.806→5.595로 줄자 분류 test가 75.20%→78.82% (+3.62%p)로 올랐다. **분류 head를 튜닝하는 것만큼 backbone의 사전 학습량이 중요했다.**
+- 12→32 epoch는 LM val loss 5.607로 오히려 조금 나빠졌고 분류도 78.12%로 하락했다. 1.38M char 코퍼스에서는 12 epoch 부근이 적정이었다.
+- 같은 MPS에서도 시스템 메모리 압박에 따라 epoch당 시간이 크게 달라졌다(정상 약 21초/epoch, 부하 시 약 340초/epoch).
+
 ---
 
 ## 5. 오류와 해결
