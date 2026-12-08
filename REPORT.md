@@ -71,14 +71,14 @@ text
 | 규모 | vocab | context | parameter 수 | step | 실행 범위 | train loss 변화 | validation loss 변화 |
 |---|---:|---:|---:|---:|---|---|---|
 | Smoke | 300 | 32 | 140,160 | 67 | 1 epoch, train 270 samples, val 55 samples, local MPS | 5.750 → 4.556 | 5.802 → 4.434 |
-| Light | 1000 | 64 | | | | | |
+| Light | 1000 | 64 | 660,224 | 800 | 5 epochs, train 1,282 samples(160 steps/epoch), val 128 samples, local MPS | 7.094 → 5.458 | 7.063 → 5.633 |
 | Basic | 3000 | 128 | | | | | |
 
 - 실행 환경 (로컬 CPU / Colab GPU 등): 로컬 macOS Apple Silicon(MPS), Python 3.12.16, torch 2.15.0
-- loss curve: `data/loss_smoke.png`
-- 완료한 가장 큰 규모의 생성 예시 (prompt, 생성 방식, 결과): Smoke, prompt `"이 영화는"`, `generate_text_simple` greedy 40 tokens → `이 영화는� �������� ��� ������ ...`. Smoke는 5천 자·1 epoch라 생성 품질이 낮은 것이 정상이며, pipeline 연결 검증용으로 실행했다.
-- 감성 분류 실행 조건 (backbone, 데이터 수, max_length, epoch):
-- 감성 분류 loss, 관찰 정확도, 예측 예시:
+- loss curve: `data/loss_smoke.png`, `data/loss_light.png`
+- 완료한 가장 큰 규모의 생성 예시 (prompt, 생성 방식, 결과): Light, prompt `"이 영화는"`, `generate_text_simple` greedy 40 tokens → `이 영화는건가 있는 ㅇ� 정말 개도 아쉬이 없는거지않는 OOO�...`. 5 epoch·66만 파라미터의 작은 모델이라 반복적이고 품질이 낮음. Smoke는 5천 자·1 epoch로 pipeline 연결 검증용.
+- 감성 분류 실행 조건 (backbone, 데이터 수, max_length, epoch): Smoke — 2,000/500/1,000, max_length 32, 2 epoch (pipeline check). Light — 4,000/800/2,000, max_length 64, 3 epoch, lr 5e-4, trainable params 198,402.
+- 감성 분류 loss, 관찰 정확도, 예측 예시: Smoke — train 0.692→0.694, val acc 49.69%, test acc 51.50% (random 수준, pipeline 확인용). Light — train 0.860→0.480, val 0.757→0.703, val acc 60.31%, test acc 61.30%. 예: `이제서야 보게된 대 명작...` → 긍정, `블랙 코미디가 싫어요.` → 부정, `개재미없다...` → 긍정(오답). train acc 80% vs val 60%로 과대적합 경향도 관찰됨.
 
 ---
 
