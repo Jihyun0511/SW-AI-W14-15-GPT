@@ -80,6 +80,21 @@ text
 - 감성 분류 실행 조건 (backbone, 데이터 수, max_length, epoch): Smoke — 2,000/500/1,000, max_length 32, 2 epoch (pipeline check). Light — 4,000/800/2,000, max_length 64, 3 epoch, lr 5e-4, trainable params 198,402. Basic — 4,000/800/2,000, max_length 128, 3 epoch, lr 5e-4, trainable params 445,058.
 - 감성 분류 loss, 관찰 정확도, 예측 예시: Smoke — train 0.692→0.694, val acc 49.69%, test acc 51.50% (random 수준, pipeline 확인용). Light — train 0.860→0.480, val 0.757→0.703, val acc 60.31%, test acc 61.30%. Basic — train 0.758→0.553, val 0.790→0.676, val acc 59.38%, test acc 61.70%. 예: `이제서야 보게된 대 명작...` → 긍정(Light), `블랙 코미디가 싫어요.` → 부정(Light), `개재미없다...` → 긍정(오답). 세 backbone 모두 train acc가 val보다 높아 과대적합 경향이 관찰됨.
 
+### 추가 실험 — 분류 데이터/학습 범위 비교
+
+Basic backbone, test 5,000개 고정, 3 epoch, lr 5e-4.
+
+| 조건 | train | trainable | val acc | test acc | balanced acc |
+|---|---:|---:|---:|---:|---:|
+| 마지막 block+norm | 4,000 | 445,058 | 63.90% | 64.24% | 64.27% |
+| 마지막 block+norm | 20,000 | 445,058 | 67.55% | 70.00% | 69.96% |
+| head만 | 20,000 | 386 | 57.65% | 58.28% | 58.36% |
+
+- train을 4,000→20,000으로 늘리자 test 64.24%→70.00%로 개선됐다. 같은 데이터를 더 오래 돌린 것이 아니라 **새 예시를 늘린 것**이라 과대적합이 심해지지 않고 일반화가 좋아졌다.
+- head만 학습하면 58.28%로 underfit했다. 마지막 block+final_norm을 함께 조정하는 것이 중요했다.
+- 20k 조건 test: precision [0.716, 0.687], recall [0.654, 0.745], F1 [0.684, 0.715], confusion matrix [[1621, 857], [643, 1879]].
+- 27k 리뷰 tokenize에 170.5초(Basic BPE encode), 학습은 4k 22.7초 / 20k 103.0초 / head-only 77.5초(MPS).
+
 ---
 
 ## 5. 오류와 해결
