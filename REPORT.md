@@ -72,13 +72,13 @@ text
 |---|---:|---:|---:|---:|---|---|---|
 | Smoke | 300 | 32 | 140,160 | 67 | 1 epoch, train 270 samples, val 55 samples, local MPS | 5.750 → 4.556 | 5.802 → 4.434 |
 | Light | 1000 | 64 | 660,224 | 800 | 5 epochs, train 1,282 samples(160 steps/epoch), val 128 samples, local MPS | 7.094 → 5.458 | 7.063 → 5.633 |
-| Basic | 3000 | 128 | | | | | |
+| Basic | 3000 | 128 | 2,954,112 | 784 | 2 epochs, train 6,281 samples(392 steps/epoch), val 557 samples, local MPS (BPE 805s) | 8.161 → 6.741 | 8.162 → 6.806 |
 
 - 실행 환경 (로컬 CPU / Colab GPU 등): 로컬 macOS Apple Silicon(MPS), Python 3.12.16, torch 2.15.0
-- loss curve: `data/loss_smoke.png`, `data/loss_light.png`
-- 완료한 가장 큰 규모의 생성 예시 (prompt, 생성 방식, 결과): Light, prompt `"이 영화는"`, `generate_text_simple` greedy 40 tokens → `이 영화는건가 있는 ㅇ� 정말 개도 아쉬이 없는거지않는 OOO�...`. 5 epoch·66만 파라미터의 작은 모델이라 반복적이고 품질이 낮음. Smoke는 5천 자·1 epoch로 pipeline 연결 검증용.
-- 감성 분류 실행 조건 (backbone, 데이터 수, max_length, epoch): Smoke — 2,000/500/1,000, max_length 32, 2 epoch (pipeline check). Light — 4,000/800/2,000, max_length 64, 3 epoch, lr 5e-4, trainable params 198,402.
-- 감성 분류 loss, 관찰 정확도, 예측 예시: Smoke — train 0.692→0.694, val acc 49.69%, test acc 51.50% (random 수준, pipeline 확인용). Light — train 0.860→0.480, val 0.757→0.703, val acc 60.31%, test acc 61.30%. 예: `이제서야 보게된 대 명작...` → 긍정, `블랙 코미디가 싫어요.` → 부정, `개재미없다...` → 긍정(오답). train acc 80% vs val 60%로 과대적합 경향도 관찰됨.
+- loss curve: `data/loss_smoke.png`, `data/loss_light.png`, `data/loss_basic.png`
+- 완료한 가장 큰 규모의 생성 예시 (prompt, 생성 방식, 결과): Basic, prompt `"이 영화는"`, `generate_text_simple` greedy 40 tokens → `이 영화는 영화! 아야.. 이러지. 정말.. 정말 잘 보고...너무너무...`. 2 epoch·295만 파라미터로 반복적이고 품질은 낮음. Smoke는 5천 자·1 epoch로 pipeline 연결 검증용.
+- 감성 분류 실행 조건 (backbone, 데이터 수, max_length, epoch): Smoke — 2,000/500/1,000, max_length 32, 2 epoch (pipeline check). Light — 4,000/800/2,000, max_length 64, 3 epoch, lr 5e-4, trainable params 198,402. Basic — 4,000/800/2,000, max_length 128, 3 epoch, lr 5e-4, trainable params 445,058.
+- 감성 분류 loss, 관찰 정확도, 예측 예시: Smoke — train 0.692→0.694, val acc 49.69%, test acc 51.50% (random 수준, pipeline 확인용). Light — train 0.860→0.480, val 0.757→0.703, val acc 60.31%, test acc 61.30%. Basic — train 0.758→0.553, val 0.790→0.676, val acc 59.38%, test acc 61.70%. 예: `이제서야 보게된 대 명작...` → 긍정(Light), `블랙 코미디가 싫어요.` → 부정(Light), `개재미없다...` → 긍정(오답). 세 backbone 모두 train acc가 val보다 높아 과대적합 경향이 관찰됨.
 
 ---
 
