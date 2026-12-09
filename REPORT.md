@@ -169,7 +169,7 @@ Basic backbone, val 5,000 / test 5,000 고정, mean pooling(non-pad 위치 logit
 
 - 20k→50k: 77.00%→78.62% (+1.62%p). 3→5 epoch + best-val: 78.62%→80.34% (+1.72%p).
 - full fine-tuning은 75.60%로 부분 학습(75.20%)보다 조금 높았지만 50k 조합에는 못 미쳤다. labeled 데이터가 적을 때는 전체를 학습해도 이득이 제한적이다.
-- mean hidden과 mean logits은 **완전히 같은 결과**였다. out_head가 bias 없는 선형층이라 `mean_t(W·h_t) = W·mean_t(h_t)`이기 때문이다. pooling 자체를 바꾸려면 비선형 head나 학습 가능한 pooling이 필요하다.
+- mean hidden과 mean logits은 **완전히 같은 결과**였다. 분류 head가 선형 변환이라 `mean_t(W·h_t + b) = W·mean_t(h_t) + b`이기 때문이다. pooling 자체를 바꾸려면 비선형 head나 학습 가능한 pooling이 필요하다.
 - 50k 최고 조건 test: precision [0.837, 0.777], recall [0.749, 0.857], F1 [0.791, 0.815], confusion matrix [[1856, 622], [361, 2161]].
 - tokenize 60k 리뷰 394.7초. 학습은 20k 3ep 89.9초 / 20k 5ep 148.8초 / 50k 3ep 209.1초 / 50k 5ep 348.0초 / full FT 166.5초(MPS).
 
@@ -226,11 +226,13 @@ Basic LM을 2 epoch에서 12, 32 epoch까지 이어서 학습하고, 각 backbon
 
 ## 5. 오류와 해결
 
+아래는 구현·실험 과정에서 실제로 만난 문제들이다. 1·2번은 실험용 tokenize helper에서, 3번은 결과 해석 과정에서 발견한 불변조건이다. 필수 TODO의 테스트 실패는 3장의 84 passed로 별도 확인한다.
+
 | 증상 (오류 메시지) | 최소 입력 | 실제 tensor 상태·실패한 불변조건 | 원인 | 수정 후 검증 |
 |---|---|---|---|---|
 | 빠른 BPE encode 결과가 제공 `encode`와 전부 다름 (200/200 mismatch) | `"ㅋㅋ"` | 제공: `[347]`, 빠른 버전: `[487, 393, 399, ...]`. byte token 시작 ID를 260으로 잡음 | byte token은 `4 + byte`, merge token은 `260 + rank`인데 둘을 혼동 | 시작 ID를 `4`로 수정 → 500개 샘플 전부 일치, `NSMCDataset`과도 200개 일치 |
 | 60k 리뷰 tokenize가 2시간 넘게 끝나지 않음 (출력 없음, CPU 99%) | 리뷰 1개, merge 2,740개 | encode가 리뷰마다 모든 merge를 순서대로 적용해 O(merge × length) | 제공 encode 구조 + 시스템 메모리 압박 | “가장 낮은 rank의 인접 pair를 merge”하는 동등 구현으로 17배 가속, 138k 캐시 566초 |
-| `mean hidden`과 `mean logits` 결과가 소수점 4자리까지 동일 | 20k 분류 | `mean_t(W·h_t) = W·mean_t(h_t)` | out_head가 bias 없는 선형층이라 두 계산이 대수적으로 같음 | 선형 head에서는 pooling 위치만 다를 뿐임을 확인, 비선형 head가 필요함을 기록 |
+| `mean hidden`과 `mean logits` 결과가 소수점 4자리까지 동일 | 20k 분류 | `mean_t(W·h_t + b) = W·mean_t(h_t) + b` | 분류 head가 선형(affine)이라 두 계산이 대수적으로 같음 | 선형 head에서는 pooling 위치만 다를 뿐임을 확인, 비선형 head가 필요함을 기록 |
 
 ---
 
