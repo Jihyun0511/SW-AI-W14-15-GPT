@@ -37,7 +37,7 @@ text
 4. **Attention**: causal multi-head self-attention이 각 위치에서 앞쪽 token들만 참고해 문맥을 가중합한다. Q/K/V로 관련도를 계산하고, 미래 위치는 mask로 가린다. 이 계산을 head 여러 개가 병렬로 수행한 뒤 합친다.
 5. **TransformerBlock**: attention 결과와 입력을 residual로 더하고, LayerNorm과 FeedForward(4배 확장 → GELU → 축소)를 거친다. 이 block을 N번 쌓아 문맥 표현을 점점 추상화한다.
 6. **Loss/Generation**: `final_norm`과 `out_head`를 거쳐 vocabulary 크기의 logits `(B, T, V)`를 만들고, target과의 cross entropy로 다음 token 예측을 학습한다. 생성할 때는 마지막 위치의 logits에서 token 하나를 골라 붙이고, 다시 앞에서부터 계산하는 것을 반복한다.
-7. **Classification**: 사전 학습한 GPT의 `out_head`를 `(emb_dim → 2)` Linear로 교체하고, 마지막 TransformerBlock과 `final_norm`만 다시 학습한다. 리뷰의 오른쪽 padding을 제외한 마지막 유효 token 위치의 logits `(B, 2)`로 긍/부정을 분류한다.
+7. **Classification**: 사전 학습한 GPT의 `out_head`를 `(emb_dim → 2)` Linear로 교체하고, 마지막 TransformerBlock과 `final_norm`만 다시 학습한다. 기본은 리뷰의 오른쪽 padding을 제외한 마지막 유효 token 위치의 logits `(B, 2)`를 쓰고, 최종 실험에서는 non-pad 위치의 logits을 평균하는 mean pooling이 더 좋았다.
 
 결국 하나의 GPT backbone이 사전 학습에서는 **언어 모델**로, 미세 튜닝에서는 **분류기**로 재사용된다. 사전 학습의 목표가 “다음 token 맞히기”라면, 분류의 목표는 “리뷰 전체의 감성 맞히기”로 바뀌는 셈이다.
 
@@ -184,7 +184,9 @@ Basic LM을 2 epoch에서 12, 32 epoch까지 이어서 학습하고, 각 backbon
 
 | 증상 (오류 메시지) | 최소 입력 | 실제 tensor 상태·실패한 불변조건 | 원인 | 수정 후 검증 |
 |---|---|---|---|---|
-| | | | | |
+| 빠른 BPE encode 결과가 제공 `encode`와 전부 다름 (200/200 mismatch) | `"ㅋㅋ"` | 제공: `[347]`, 빠른 버전: `[487, 393, 399, ...]`. byte token 시작 ID를 260으로 잡음 | byte token은 `4 + byte`, merge token은 `260 + rank`인데 둘을 혼동 | 시작 ID를 `4`로 수정 → 500개 샘플 전부 일치, `NSMCDataset`과도 200개 일치 |
+| 60k 리뷰 tokenize가 2시간 넘게 끝나지 않음 (출력 없음, CPU 99%) | 리뷰 1개, merge 2,740개 | encode가 리뷰마다 모든 merge를 순서대로 적용해 O(merge × length) | 제공 encode 구조 + 시스템 메모리 압박 | “가장 낮은 rank의 인접 pair를 merge”하는 동등 구현으로 17배 가속, 138k 캐시 566초 |
+| `mean hidden`과 `mean logits` 결과가 소수점 4자리까지 동일 | 20k 분류 | `mean_t(W·h_t) = W·mean_t(h_t)` | out_head가 bias 없는 선형층이라 두 계산이 대수적으로 같음 | 선형 head에서는 pooling 위치만 다를 뿐임을 확인, 비선형 head가 필요함을 기록 |
 
 ---
 
@@ -194,12 +196,32 @@ AI 사용 자체는 감점 사유가 아닙니다. 사용 사실과 검증 과�
 
 | 출처 (교재 / HINTS.md 단계 / 동료 / AI) | 질문·참고 내용 | 먼저 시도한 것 | 직접 검증한 방법 |
 |---|---|---|---|
-| | | | |
+| 교재 3장 | scaled dot-product attention, causal mask, multi-head 분리·결합 | score를 손으로 계산하고 mask 대각선 규칙 확인 | upper triangle 최댓값 0.0, row 합 1.0, 미래 token 변경 시 과거 출력 불변 |
+| 교재 4장 | LayerNorm의 마지막 차원 정규화, pre-LN residual, FFN 4배 확장 | `selfcheck --day 7 --trace`로 단계별 shape 확인 | 84 tests passed, tiny-batch overfit 5.718→0.054 |
+| HINTS.md Day 2 | BPE merge 순서와 tie-break 규칙 | `[1,2,1,2,3]` 예시를 종이에 직접 merge | 제공 vocabulary와 같은 encode 결과, round-trip |
+| AI (OpenCode) | BPE offset(4 vs 260) 혼동 디버깅, 빠른 tokenize 구현 | 제공 encode와 결과를 200개 비교 | 500개 샘플 완전 일치, 캐시와 `NSMCDataset` 200개 일치 |
+| AI (OpenCode) | 분류 실험 설계: mean pooling, 50k/100k, 5 epoch best-val, ensemble | val/test를 분리하고 동일 조건으로 비교 | 가중치는 val에서만 선택, test는 마지막에 1회 평가 |
+| AI (OpenCode) | REPORT 문장·표 정리, 실험 로그 요약 | 로그와 코드를 직접 대조 | 수치 재확인, `selfcheck --all` 재실행 |
 
 ---
 
 ## 7. 회고
 
 - 이해한 개념:
+  - GPT의 next-token 예측은 레이블 없이 문맥 표현을 학습하고, 그 backbone을 분류에 재사용할 수 있다.
+  - causal mask는 미래를 가리는 동시에 **대각선은 남겨** 현재 token 정보를 보존해야 한다.
+  - BPE는 “가장 자주 붙는 pair를 새 token으로 등록”하는 과정이고, merge 순서와 tie-break가 encode 결과를 결정한다.
+  - 분류에서는 마지막 token 하나보다 **리뷰 전체 위치의 logits을 평균**하는 편이 나았고, 선형 head에서는 hidden 평균과 수학적으로 같다.
+  - 이 규모에서는 모델을 키우는 것보다 **labeled 데이터를 늘리는 것**(4k→20k→50k→100k→138k)이 더 직접적인 개선이었다.
+  - 사전 학습량(LM 2→12 epoch)도 크게 기여했지만, labeled 데이터가 충분해지면 그 이득이 줄어든다.
+  - ensemble은 서로 다른 오류 경향을 가진 모델을 합칠 때 효과가 있었다.
 - 남은 질문:
+  - LM12가 20k에서는 +3.6%p인데 50k에서는 오히려 -0.8%p였던 이유를 더 통제된 실험으로 확인할 수 있을까?
+  - mean pooling보다 나은 pooling(attention pooling, MLP head)이 있을까?
+  - 형태소 기반 tokenization이 한국어 리뷰에서 BPE보다 유리할까?
+  - test 5k의 표준오차(약 ±0.6%p)를 고려하면 81~82%대 차이는 얼마나 신뢰할 수 있을까?
 - 다시 구현할 때 확인할 것:
+  - tokenize 결과를 캐시하고, encode가 병목인지 먼저 측정한다.
+  - 실험마다 seed, val/test 크기, 학습 범위를 고정하고 로그에 남긴다.
+  - model 선택과 ensemble 가중치는 **validation에서만** 결정한다.
+  - padding 길이를 바꿔도 마지막 유효 위치 logits이 같은지 확인한다.
