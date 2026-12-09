@@ -280,3 +280,96 @@ AI 사용 자체는 감점 사유가 아닙니다. 사용 사실과 검증 과�
   - model 선택과 ensemble 가중치는 **validation에서만** 결정한다.
   - 한 seed, 한 데이터 규모의 결과로 결론 내리지 않는다. seed noise(약 0.9%p)와 schedule 차이를 함께 본다.
   - padding 길이를 바꿔도 마지막 유효 위치 logits이 같은지 확인한다.
+
+---
+
+## 8. 선택 심화
+
+**선택한 항목: 2번 — backbone 동결과 전체 미세 튜닝의 gradient 차이.**
+
+1번(temperature·top-k)과 4번(한 변수 통제 실험)은 비교를 위해 함께 확인했고, 8.3·8.4에 관찰만 기록한다. 공식 선택은 2번이다.
+
+### 8.1 조건
+
+- backbone: Basic LM2
+- 분류 head: `out_head`를 2-class로 교체
+- batch: test cache에서 고정 16개, padding 제외 mean logits
+- partial: 마지막 TransformerBlock + `final_norm` + head만 `requires_grad=True`
+- full: 모든 parameter `requires_grad=True`
+- 같은 seed(42), 같은 batch, 같은 loss 계산
+- 측정: parameter group별 gradient norm `||g||_2`와 parameter 수
+
+### 8.2 관찰
+
+| group | params | partial `||g||` | full `||g||` |
+|---|---:|---:|---:|
+| `tok_emb` | 576,000 | 0.0000 | 0.0214 |
+| `pos_emb` | 24,576 | 0.0000 | 0.0156 |
+| `trf_blocks.0` | 444,288 | 0.0000 | 0.4148 |
+| `trf_blocks.1` | 444,288 | 0.0000 | 0.3833 |
+| `trf_blocks.2` | 444,288 | 0.0000 | 0.3569 |
+| `trf_blocks.3` | 444,288 | 0.3616 | 0.3616 |
+| `final_norm` | 384 | 0.0953 | 0.0953 |
+| `out_head` | 386 | 1.4193 | 1.4193 |
+
+- 두 조건의 loss는 **0.693141로 동일**했다. `requires_grad`만 다르므로 forward/loss가 같은 상태에서 gradient 분포만 비교한 것이다.
+- partial에서는 frozen group의 gradient가 **정확히 0**이고, 마지막 block·final_norm·head에만 흐른다.
+- full에서는 앞쪽 block도 **0.36~0.41**로, 마지막 block(0.3616)과 비슷한 크기의 gradient를 받는다. `out_head`가 1.4193으로 가장 크다.
+- full FT는 같은 learning rate 5e-4로 앞쪽 layer까지 크게 업데이트한다. 앞쪽 layer는 일반 언어 특징을 담고 있어, 이 updates가 pretrained 표현을 흔들 수 있다. 반면 partial FT는 마지막 block만 조정해 그 위험을 줄인다.
+- 실제 정확도 비교(20k, 3ep)에서도 full FT 75.60% vs partial 75.20%로, **학습 parameter를 5배 늘려도 이득이 거의 없었다.** gradient가 많이 흐른다고 성능이 좋아지는 것은 아니라는 관찰과 일치한다.
+
+### 8.3 한계
+
+- batch 16개, seed 1개만 측정했다. gradient norm은 batch에 따라 달라질 수 있다.
+- gradient norm이 크다고 해서 그 layer의 표현이 반드시 망가지는 것은 아니다. 표현 변화나 validation 성능으로 별도 확인이 필요하다.
+- full FT도 **차등 learning rate**(backbone 1e-4 / head 5e-4), 더 많은 데이터, 더 긴 학습에서는 더 나을 수 있다. 이 실험은 “같은 lr·짧은 학습” 조건의 비교다.
+- 새로 초기화한 `out_head`의 gradient가 가장 큰 것은 당연하다. pretrained layer끼리의 비교로만 해석해야 한다.
+
+### 8.4 함께 확인 — temperature·top-k (1번)
+
+조건: LM12 backbone, prompt `"이 영화는"`, 마지막 위치 logits, `temperature ∈ {0, 0.5, 1.0, 1.5}`, `top_k ∈ {None, 50, 10}`.
+
+| T | top_k | entropy | top-1 prob | top-10 mass |
+|---:|---:|---:|---:|---:|
+| 0.0 | None | 0.0000 | 1.0000 | 1.0000 |
+| 0.0 | 50 | 0.0000 | 1.0000 | 1.0000 |
+| 0.0 | 10 | 0.0000 | 1.0000 | 1.0000 |
+| 0.5 | None | 2.4339 | 0.5585 | 0.8227 |
+| 0.5 | 50 | 1.8362 | 0.6073 | 0.8946 |
+| 0.5 | 10 | 1.2650 | 0.6789 | 1.0000 |
+| 1.0 | None | 6.2272 | 0.0681 | 0.2011 |
+| 1.0 | 50 | 3.4754 | 0.1830 | 0.5404 |
+| 1.0 | 10 | 2.0562 | 0.3387 | 1.0000 |
+| 1.5 | None | 7.0867 | 0.0176 | 0.0743 |
+| 1.5 | 50 | 3.7541 | 0.0956 | 0.4022 |
+| 1.5 | 10 | 2.2045 | 0.2376 | 1.0000 |
+
+- **temperature ↑ → entropy ↑, top-1 확률 ↓.** 분포가 평평해져 다양한 token이 뽑힌다.
+- **top_k ↓ → entropy ↓, top-1 확률 ↑.** 꼬리를 잘라 후보를 제한한다.
+- **T=0에서는 top_k가 결과를 바꾸지 않는다.** argmax는 어차피 top-k 안에 있는 최댓값을 고르기 때문이다.
+- 생성 예시:
+  - `T=0`: `이 영화는 처음부터 끝까지 봤다. 정말 재밌게 봤는데...이에요..그렇고...정말 재미있어요~!! 이렇게 재밌다!! 이렇게 재밌다` — 반복이 뚜렷하다.
+  - `T=0.5, k=10`: `이 영화는 처음으로 한다. 정말 최고인거같다. 정말 재밌었는데 정말 재밌게 봤어요^^ 1997년도 그렇다고? 이렇게 낮게 잘` — 다양하지만 여전히 산만.
+  - `T=1.0, k=None`: `이 영화는 적처구ㅇㅇ 명 삽문가 향금 좀 들어간 배슬픈 아이는 철학적인 모습까지 존나어 이해가` — 단어가 깨짐.
+- **해석:** decoding은 분포를 바꾸는 장치이지, 분포를 좋게 만드는 장치가 아니다. LM2/LM12의 문장 품질 한계는 temperature·top-k로 해결되지 않았다.
+- 한계: LM12 3M parameter, prompt 1개, T>0은 sample 3개뿐이라 “어떤 설정이 더 좋다”는 순위로 해석할 수 없다.
+
+### 8.5 함께 확인 — 한 변수 통제 실험 (4번)
+
+조건: Basic LM2, train 20,000, 3 epoch, 같은 seed, test 5,000. **pooling만** 바꿨다.
+
+| pooling | test acc | negative recall | positive recall |
+|---|---:|---:|---:|
+| 마지막 non-pad token | 70.00% | 0.654 | 0.745 |
+| **non-pad logits 평균** | **75.20%** | **0.687** | **0.816** |
+
+- 바꾼 변수는 pooling 하나이고, backbone·데이터·epoch·lr·seed는 고정했다.
+- mean pooling이 두 class recall을 모두 올렸고, 특히 긍정 recall이 0.745→0.816으로 올랐다.
+- 한계: NSMC 단일 도메인, seed 1개, test 5k. 초반 위치는 리뷰 앞부분만 보므로 다른 도메인에서는 다를 수 있다.
+- 이 실험은 section 4의 B/E와 같은 조건이며, 선택 심화의 “한 변수만 바꾼 통제 실험” 요건을 만족한다.
+
+### 8.6 정리
+
+- 공식 선택 **2번**: full FT는 앞쪽 block에도 partial과 비슷한 크기의 gradient를 보냈고, 이는 pretrained 표현을 흔들 수 있다. 실제 정확도 이득도 거의 없었다.
+- 1번: temperature·top-k는 entropy와 top-1 확률을 명확히 바꾸지만, 약한 모델의 문장 품질을 좋게 만들지는 못했다.
+- 4번: pooling 하나만 바꿔도 70.00%→75.20%로 큰 차이가 났다. 조건을 고정한 통제 실험의 힘을 보여준다.
