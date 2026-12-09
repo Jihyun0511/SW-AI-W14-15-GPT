@@ -107,7 +107,7 @@ text
 
 - 실행 환경 (로컬 CPU / Colab GPU 등): 로컬 macOS Apple Silicon(MPS), Python 3.12.16, torch 2.15.0
 - loss curve: `data/loss_smoke.png`, `data/loss_light.png`, `data/loss_basic.png`
-- 완료한 가장 큰 규모의 생성 예시 (prompt, 생성 방식, 결과): Basic, prompt `"이 영화는"`, `generate_text_simple` greedy 40 tokens → `이 영화는 영화! 아야.. 이러지. 정말.. 정말 잘 보고...너무너무...`. 2 epoch·295만 파라미터로 반복적이고 품질은 낮음. Smoke는 5천 자·1 epoch로 pipeline 연결 검증용.
+- 완료한 가장 큰 규모의 생성 예시 (prompt, 생성 방식, 결과): Basic, prompt `"이 영화는"`, `generate_text_simple` greedy 40 tokens → `이 영화는 영화! 아야.. 이러지. 정말.. 정말 잘 보고...너무너무...`. 2 epoch·295만 파라미터로 반복적이고 품질은 낮음. LM 코퍼스를 4.86M 글자로 늘려 20 epoch 학습한 LM large에서는 `eos_id`를 적용한 생성이 `이 영화는 너무 좋다`, `이 영화는 1편이 더 재미있다.`처럼 짧은 리뷰로 끝났다(상세는 아래 LM 코퍼스 확장). Smoke는 5천 자·1 epoch로 pipeline 연결 검증용.
 - 감성 분류 실행 조건 (backbone, 데이터 수, max_length, epoch): Smoke — 2,000/500/1,000, max_length 32, 2 epoch (pipeline check). Light — 4,000/800/2,000, max_length 64, 3 epoch, lr 5e-4, trainable params 198,402. Basic — 4,000/800/2,000, max_length 128, 3 epoch, lr 5e-4, trainable params 445,058.
 - 감성 분류 loss, 관찰 정확도, 예측 예시: Smoke — train 0.692→0.694, val acc 49.69%, test acc 51.50% (random 수준, pipeline 확인용). Light — train 0.860→0.480, val 0.757→0.703, val acc 60.31%, test acc 61.30%. Basic — train 0.758→0.553, val 0.790→0.676, val acc 59.38%, test acc 61.70%. 예: `이제서야 보게된 대 명작...` → 긍정(Light), `블랙 코미디가 싫어요.` → 부정(Light), `개재미없다...` → 긍정(오답). 세 backbone 모두 train acc가 val보다 높아 과대적합 경향이 관찰됨.
 
@@ -128,11 +128,12 @@ text
 | 9 | train 100k → 138k | 81.28% → 81.54% | 수확 체감 → 전체 데이터에서 중단 |
 | 10 | 5 epoch → 10 epoch + best-val (LM2) | 82.18% | LM2 기준 최종 후보 |
 | 11 | **LM12 + 138k, 5 epoch** | **82.18% (val 81.16%)** | test는 LM2 10ep와 동률, val·비용은 LM12 우세 |
-| 12 | seed·model ensemble | **83.16%** | 최종 ensemble |
+| 12 | LM 코퍼스 1.38M → 4.86M chars, 20ep | 20k 81.92% / 50k 84.06% | backbone 병목 확인 → LM large 채택 |
+| 13 | seed·model ensemble (기존) | 83.16% | LM large 단일(84.06%)이 이미 앞섬 |
 
 - 선택 원칙: **test 5k 고정, validation으로만 모델·가중치 선택, 한 번에 한 요인만 변경.**
 - 같은 조건의 seed 변동이 약 0.9%p였으므로, 1%p 이내 차이는 단정하지 않고 ensemble로 보완했다.
-- 최종 제출 후보는 **단일 LM12 + 138k 5ep 82.18%** 또는 **6-model ensemble 83.16%**다.
+- 현재 최고 단일 모델은 **LM large + 50k 5ep 84.06%**다. 138k와 ensemble 결과는 아래에서 갱신한다.
 
 ### 추가 실험 — 분류 데이터/학습 범위 비교
 
@@ -229,6 +230,27 @@ Basic LM을 2 epoch에서 12, 32 epoch까지 이어서 학습하고, 각 backbon
 - 같은 LM12 backbone을 **138k 분류**에 5 epoch 적용하자 val 81.16% / test 82.18%로, LM2 5ep(80.08% / 81.54%)보다 높았다. **20k에서의 이득이 50k에서 사라졌다가 138k에서 다시 나타난 것**이라, 50k 한 번의 결과로 “데이터가 많으면 LM12가 불리하다”고 일반화할 수 없었다.
 - 12→32 epoch는 LM val loss 5.607로 오히려 조금 나빠졌고 분류도 78.12%로 하락했다. 1.38M char 코퍼스에서는 LM loss 기준 12 epoch 부근이 적정이었다.
 - 같은 MPS에서도 시스템 메모리 압박에 따라 epoch당 시간이 크게 달라졌다(정상 약 21초/epoch, 부하 시 약 340초/epoch).
+
+### 추가 실험 — LM 코퍼스 확장
+
+기존 LM 코퍼스는 1.38M 글자(약 0.8M token)였고 2 epoch만 학습했다. 감성 분류 train 리뷰 137,996개의 **텍스트만**(라벨 미사용) 모아 4.86M 글자(약 2.9M token) 코퍼스를 만들고, 마지막 5%를 LM validation으로 분리해 Basic LM을 처음부터 20 epoch 학습했다.
+
+| backbone | LM 학습 | LM val loss (새 split) | 20k 3ep test | 50k 5ep test |
+|---|---|---:|---:|---:|
+| LM2 | 1.38M chars, 2ep | 6.794 | 75.20% | 80.34% |
+| LM12 | 1.38M chars, 12ep | 6.295 | 78.82% | 79.52% |
+| **LM large** | **4.86M chars, 20ep** | **4.651** | **81.92%** | **84.06%** |
+
+- 학습 조건: train 131,097 / val 6,899 reviews, train 2,871,042 / val 150,412 tokens, window 22,430 / 1,175, batch 16, lr 3e-4, 20 epoch, 1,409초(MPS). best epoch 20(val 4.6506)으로 아직 val loss가 감소 중이었다.
+- LM loss가 LM12 6.295→4.651로 줄자 분류가 20k에서 78.82→81.92 (+3.10%p), 50k에서 79.52→84.06 (+4.54%p)로 올랐다. **분류 head가 아니라 backbone의 언어 학습량이 천장을 결정한다는 것을 직접 보여준다.**
+- 50k 조건 test: precision [0.840, 0.841], recall [0.838, 0.843], F1 [0.839, 0.842], confusion matrix [[2077, 401], [396, 2126]].
+- 생성 비교 (prompt `"이 영화는"`, greedy, **eos_id 미적용**):
+  - LM12: `이 영화는 처음부터 끝까지 봤다. 정말 재밌게 봤는데...이에요..그렇고...정말 재미있어요~!! 이렇게 재밌다!! 이렇게 재밌다`
+  - LM large: `이 영화는 너무 좋다이 영화보고 또 봐도 재밌는 영화이 영화 정말 재미없다이 영화 정말 재미있게 봤어요이 영화 정말 재밌다...`
+- LM large는 **EOS를 생성한다.** 다만 `generate`에 `eos_id`를 넘기지 않으면 멈추지 않아 리뷰가 이어 붙는다. `eos_id`를 넘기면 `이 영화는 너무 좋다`, `이 영화는 1편이 더 재미있다.`처럼 짧은 리뷰에서 멈춘다.
+- `eos_id` 적용 생성 예시 (T=0.7, top_k=50): `이 영화는 왜 저렇게 만들지`, `이 영화는 절대 아님`, `이 영화는 1편이 더 재미있다.`, `이 영화는 정말 재미있고 감동도 있네요 ㅠㅠ`. T=1.0에서는 `이 영화는 한국영화다. 전작가 시대의 대표작이다. 오락영화 중 최악.`처럼 더 긴 문장도 나왔다.
+- 20 epoch에서도 val loss가 계속 감소해 더 학습할 여지가 있다.
+- 한계: 3M parameter·context 128, 단일 20 epoch, EOS 생성 미검증. LM 학습 텍스트는 분류 train과 겹치지만 라벨은 쓰지 않았고 test 텍스트는 사용하지 않았다.
 
 ---
 
