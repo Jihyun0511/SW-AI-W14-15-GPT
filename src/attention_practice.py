@@ -40,4 +40,13 @@ def scaled_dot_product_attention(queries, keys, values, mask=None, dropout=None)
     - softmax 축이 마지막 축이 아님             -> 행 합이 1이 아님
     - mask의 True/False를 반대로 사용           -> 미래 weight 테스트 실패
     """
-    raise NotImplementedError("scaled_dot_product_attention을 구현하세요.")
+        # 역할: query가 각 key를 얼마나 참고할지(weight) 구하고, 그 비율로 value를 섞어 문맥 벡터를 만듦
+    #       Day 5 MultiHeadAttention이 (B, H, T, D)를 넣어 그대로 재사용함 → 축은 뒤에서부터(-1, -2) 지정
+    attn_scores = queries @ keys.transpose(-2, -1)                 # 1) 내적 score (..., T, T)
+    if mask is not None:
+        attn_scores = attn_scores.masked_fill(mask, float("-inf"))  # 2) 미래 칸(True)을 -inf로 가림
+    d = keys.shape[-1]                                              #    D = 벡터 칸 수
+    attn_weights = torch.softmax(attn_scores / d ** 0.5, dim=-1)   # 3) √D로 나누고 줄마다 softmax → 행 합 1
+    w = dropout(attn_weights) if dropout is not None else attn_weights  # dropout은 가중합용 weight에만
+    context_vec = w @ values                                        # 4) weight로 value 가중합 (..., T, D)
+    return context_vec, attn_weights                                # weight는 dropout 전 값을 반환

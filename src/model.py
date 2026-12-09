@@ -37,7 +37,10 @@ class LayerNorm(nn.Module):
         - 분산은 unbiased=False (편향 분산)를 씁니다. nn.LayerNorm과 수치를 맞추기 위함입니다.
         - `return x`로 두면 shape 테스트는 통과하지만 평균/표준편차 테스트에서 잡힙니다.
         """
-        raise NotImplementedError("LayerNorm.forward를 구현하세요.")
+        # 역할: 단어 벡터 하나의 칸들끼리 평균 0, 분산 1로 맞춘 뒤 scale/shift로 조정
+        mean = x.mean(dim=-1, keepdim=True)                     # 마지막 축(칸들)의 평균
+        var = x.var(dim=-1, keepdim=True, unbiased=False)       # 마지막 축의 분산 (n으로 나눔)
+        return self.scale * (x - mean) / torch.sqrt(var + self.eps) + self.shift
 
 
 class GELU(nn.Module):
@@ -57,7 +60,13 @@ class FeedForward(nn.Module):
         #
         # 각 token 벡터를 독립적으로 4배 크기로 확장하고, 비선형 변환한 뒤, 원래 크기로 줄입니다.
         # 활성화 함수를 빼면 두 Linear가 하나의 선형 변환이 되어 비선형성 테스트에서 잡힙니다.
-        raise NotImplementedError("FeedForward.__init__에서 self.layers를 정의하세요.")
+        
+        # 역할: 단어마다 따로 4배로 넓혔다가 → GELU로 비선형 변환 → 원래 크기로 줄임
+        self.layers = nn.Sequential(
+            nn.Linear(cfg["emb_dim"], 4 * cfg["emb_dim"]),   # 확장: emb_dim → 4×emb_dim
+            GELU(),                                           # 비선형 (없으면 Linear 두 개 = Linear 하나)
+            nn.Linear(4 * cfg["emb_dim"], cfg["emb_dim"]),   # 축소: 4×emb_dim → emb_dim
+        )
 
     def forward(self, x):
         return self.layers(x)
@@ -85,7 +94,21 @@ class TransformerBlock(nn.Module):
         각 경로에 들어가기 직전의 x를 shortcut으로 보관했다가 마지막에 더합니다.
         shortcut을 빼도 shape 테스트는 통과하지만 residual 테스트에서 잡힙니다.
         """
-        raise NotImplementedError("TransformerBlock.forward를 구현하세요.")
+        # 역할: pre-LN + shortcut. 원본을 보관 → (정규화 → 부품 → dropout) → 원본에 더하기를 두 번
+        # attention 경로: 단어끼리 정보 주고받기
+        shortcut = x                  # 원본 보관
+        x = self.norm1(x)             # 크기 맞추기
+        x = self.att(x)               # Day 5 MultiHeadAttention
+        x = self.drop_shortcut(x)     # 학습 때만 일부 끄기
+        x = x + shortcut              # 원본에 더하기
+
+        # FeedForward 경로: 단어마다 혼자 정리하기
+        shortcut = x                  # 지금 값을 다시 보관
+        x = self.norm2(x)             # 크기 맞추기
+        x = self.ff(x)                # FeedForward
+        x = self.drop_shortcut(x)
+        x = x + shortcut              # 보관한 값에 더하기
+        return x
 
 
 class GPTModel(nn.Module):
@@ -111,7 +134,16 @@ class GPTModel(nn.Module):
         - 위치 인덱스는 0..T-1입니다. 입력과 같은 device에 만들어야 GPU에서 오류가 나지 않습니다.
         - logits는 softmax 전 점수입니다. loss는 train.py의 calc_loss_batch에서 계산합니다.
         """
-        raise NotImplementedError("GPTModel.forward를 구현하세요.")
+        # 역할: token ID → (단어 뜻 + 위치) 벡터 → Block들 → 마지막 정규화 → vocab 크기 점수(logits)
+        B, T = in_idx.shape                                          # 문장 수, 문장 길이
+        tok_embeds = self.tok_emb(in_idx)                            # 단어 뜻 벡터     (B, T, C)
+        pos_embeds = self.pos_emb(torch.arange(T, device=in_idx.device))  # 위치 0..T-1 벡터  (T, C)
+        x = tok_embeds + pos_embeds                                  # 더하기 (B개 문장에 같은 위치 벡터가 더해짐)
+        x = self.drop_emb(x)                                         # 학습 때만 일부 끔
+        x = self.trf_blocks(x)                                       # TransformerBlock × n_layers (Day 4~6)
+        x = self.final_norm(x)                                       # 마지막 LayerNorm
+        logits = self.out_head(x)                                    # 위치마다 다음 token 점수  (B, T, V)
+        return logits
 
 
 def generate_text_simple(model, idx, max_new_tokens, context_size):
@@ -130,4 +162,12 @@ def generate_text_simple(model, idx, max_new_tokens, context_size):
     생성 중에는 gradient가 필요 없으므로 torch.no_grad()로 감쌉니다.
     temperature/top-k를 붙인 확장판은 train.py의 generate()로 제공됩니다.
     """
-    raise NotImplementedError("generate_text_simple을 구현하세요.")
+    # 역할: 한 번에 token 하나씩, 점수 1등을 골라 뒤에 이어 붙이기를 max_new_tokens번 반복
+    for _ in range(max_new_tokens):
+        idx_cond = idx[:, -context_size:]                  # 뒤쪽 context_size개만 (위치 벡터 개수 초과 방지)
+        with torch.no_grad():                              # 생성은 학습이 아니라 기울기 계산 안 함
+            logits = model(idx_cond)                       # (B, T, V)
+        logits = logits[:, -1, :]                          # 마지막 위치의 점수만   (B, V)
+        idx_next = torch.argmax(logits, dim=-1, keepdim=True)  # 점수 1등 token        (B, 1)
+        idx = torch.cat((idx, idx_next), dim=1)            # 뒤에 이어 붙이기        (B, T+1)
+    return idx

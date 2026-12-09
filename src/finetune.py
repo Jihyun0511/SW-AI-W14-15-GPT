@@ -97,7 +97,19 @@ def prepare_for_classification(model, num_classes=2):
 
     out_head를 교체하면 이 model로는 더 이상 다음 token을 생성할 수 없습니다.
     """
-    raise NotImplementedError("prepare_for_classification을 구현하세요.")
+    # 역할: 사전 학습한 GPT를 분류 모델로 개조. 몸통은 거의 그대로 두고 마지막 부분만 학습
+    for p in model.parameters():                       # 1) 전부 동결 → 사전 학습한 값 보존
+        p.requires_grad = False
+
+    emb_dim = model.out_head.in_features               # 2) 기존 out_head의 입력 크기 = emb_dim
+    model.out_head = nn.Linear(emb_dim, num_classes)   #    점수 V개 → num_classes(2)개로 교체 (새로 만들어서 학습 가능)
+
+    for p in model.trf_blocks[-1].parameters():        # 3) 마지막 Block은 다시 학습 가능
+        p.requires_grad = True
+    for p in model.final_norm.parameters():            #    final_norm도 다시 학습 가능
+        p.requires_grad = True
+
+    return model                                       # 4)
 
 
 def last_token_logits(model, input_batch, pad_token_id=0):
@@ -119,7 +131,12 @@ def last_token_logits(model, input_batch, pad_token_id=0):
         뒤쪽이 <pad>로 채워져 있으면 padding 자리를 읽게 됩니다.
         같은 문장인데 padding 길이만 달라도 결과가 바뀝니다. 테스트가 이걸 잡습니다.
     """
-    raise NotImplementedError("last_token_logits를 구현하세요.")
+    # 역할: 샘플마다 pad가 아닌 마지막 위치(문장 전체를 본 위치)의 점수만 꺼냄
+    logits = model(input_batch)                                    # (B, T, num_classes)
+    last = (input_batch != pad_token_id).sum(dim=1) - 1            # 유효 token 수 − 1 = 마지막 유효 위치 (B,)
+    last = last.clamp(min=0)                                       # 전부 pad면 −1 → 0으로
+    batch_idx = torch.arange(input_batch.size(0), device=input_batch.device)  # 0, 1, …, B−1
+    return logits[batch_idx, last]                                 # 샘플마다 자기 위치 하나씩 → (B, num_classes)
 
 
 def calc_accuracy_loader(data_loader, model, device, num_batches=None, pad_token_id=0):

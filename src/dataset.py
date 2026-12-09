@@ -28,7 +28,13 @@ class GPTDatasetV1(Dataset):
         # - target에 한 칸이 더 필요하므로, 마지막 시작 위치에서도
         #   시작 + max_length 위치의 token이 존재해야 합니다.
         # - 각 조각은 torch.tensor로 바꿔 self.input_ids, self.target_ids에 추가합니다.
-        raise NotImplementedError("GPTDatasetV1.__init__의 슬라이딩 윈도 루프를 구현하세요.")
+        # 역할: token 목록을 max_length 길이 창(window)으로 잘라 (input, target) 쌍을 만듦
+        #       target은 input을 한 칸 뒤로 민 것 → "지금까지 보고 다음 token 맞히기" 문제
+        for i in range(0, len(token_ids) - max_length, stride):   # 시작 위치: 0부터 stride 간격
+            input_chunk = token_ids[i:i + max_length]              # i ~ i+max_length-1
+            target_chunk = token_ids[i + 1:i + max_length + 1]     # 한 칸 뒤: i+1 ~ i+max_length
+            self.input_ids.append(torch.tensor(input_chunk))       # list → tensor로 바꿔 저장
+            self.target_ids.append(torch.tensor(target_chunk))
 
     def __len__(self):
         return len(self.input_ids)

@@ -63,4 +63,33 @@ class MultiHeadAttention(nn.Module):
         - 결합할 때 축을 바꾼 뒤 바로 view              -> RuntimeError (memory layout 문제)
         - self.dropout을 넘기지 않음                   -> attention dropout 테스트 실패
         """
-        raise NotImplementedError("MultiHeadAttention.forward를 구현하세요.")
+                # 역할: x로 q,k,v를 만들고 head별로 나눠 Day 4 attention을 동시에 돌린 뒤, 다시 합쳐 out_proj로 섞음
+        B, T, _ = x.shape                     # 문장 수, 단어 수, 입력 칸 수
+        H, D = self.num_heads, self.head_dim  # head 수, head 하나의 칸 수 (d_out = H * D)
+
+        # 1) q, k, v 만들기: x @ W                                 (B, T, d_out)
+        queries = self.W_query(x)
+        keys = self.W_key(x)
+        values = self.W_value(x)
+
+        # 2) head 나누기: 마지막 칸을 (H, D)로 쪼갠 뒤 head 축을 앞으로   (B, T, H, D) → (B, H, T, D)
+        queries = queries.view(B, T, H, D).transpose(1, 2)
+        keys = keys.view(B, T, H, D).transpose(1, 2)
+        values = values.view(B, T, H, D).transpose(1, 2)
+
+        # 3) mask 준비: 미리 만든 큰 mask를 지금 문장 길이 T만큼 자르고 bool로 (True = 가림)
+        mask = self.mask.bool()[:T, :T] if causal_mask else None
+
+        # 4) Day 4 함수: head마다 score → mask → 비율 → v 섞기를 한 번에    context (B, H, T, D)
+        context_vec, attn_weights = scaled_dot_product_attention(
+            queries, keys, values, mask=mask, dropout=self.dropout)
+
+        # 5) head 합치기: 2)의 반대. head 축을 되돌리고 (H, D)를 이어 붙임   (B, T, d_out)
+        context_vec = context_vec.transpose(1, 2).contiguous().view(B, T, self.d_out)
+
+        # 6) out_proj: 합친 벡터의 칸끼리 섞기 (head 0 정보 + head 1 정보)   (B, T, d_out)
+        context_vec = self.out_proj(context_vec)
+
+        if return_attention_weights:
+            return context_vec, attn_weights
+        return context_vec

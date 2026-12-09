@@ -29,8 +29,12 @@ def get_pair_counts(ids: list[int]) -> dict[tuple[int, int], int]:
 
     힌트: zip(ids, ids[1:])를 쓰면 인접 쌍을 순회할 수 있습니다.
     """
-    raise NotImplementedError("get_pair_counts를 구현하세요.")
-
+    # 역할: 바로 옆에 붙은 두 token(pair)이 몇 번 나오는지 셈
+    #       train이 "가장 자주 붙어 나오는 pair"를 고를 때 이 결과를 씀
+    counts = {}                                   # {pair: 빈도} 담을 빈 dict
+    for pair in zip(ids, ids[1:]):                # ids와 한 칸 민 ids를 나란히 → (0,1), (1,2), ... 이웃 쌍
+        counts[pair] = counts.get(pair, 0) + 1    # 처음 보는 pair는 0에서 시작해서 1씩 더함
+    return counts                                 # 예: [1,2,1,2,3] → {(1,2):2, (2,1):1, (2,3):1}
 
 def merge_pair(ids: list[int], pair: tuple[int, int], new_id: int) -> list[int]:
     """
@@ -45,7 +49,19 @@ def merge_pair(ids: list[int], pair: tuple[int, int], new_id: int) -> list[int]:
     - 왼쪽부터 훑으면서 매칭되면 두 칸을 건너뜁니다. 겹쳐서 치환하면 안 됩니다.
     - 입력 리스트를 제자리에서 수정하지 말고 새 리스트를 반환하세요.
     """
-    raise NotImplementedError("merge_pair를 구현하세요.")
+    # 역할: ids에서 pair가 나오는 자리를 new_id 하나로 합친 새 리스트를 만듦
+    #       train(학습 중 ids 줄이기)과 encode(학습한 merge 다시 적용) 둘 다 이 함수를 씀
+    out = []                                      # 결과용 새 리스트 (입력 ids는 안 건드림)
+    i = 0                                         # 왼쪽부터 훑을 위치
+    while i < len(ids):
+        # 다음 칸이 있고(i+1 < len) 지금 칸·다음 칸이 pair와 같으면 → 합침
+        if i  + 1 < len(ids) and ids[i] == pair[0] and ids[i+1] == pair[1]:
+            out.append(new_id)                    # 두 token 대신 새 ID 하나 넣음
+            i += 2                                # 두 칸 건너뜀 → [5,5,5]를 [99,5]로 (겹쳐 합치지 않음)
+        else:
+            out.append(ids[i])                    # pair 아니면 그대로 복사
+            i += 1                                # 한 칸 이동
+    return out                                    # 예: [1,2,1,2,3], (1,2)→99 ⇒ [99,99,3]
 
 
 class BPETokenizer:
@@ -95,8 +111,23 @@ class BPETokenizer:
         """
         self._init_special_tokens()
         ids = [b + BYTE_OFFSET for b in corpus.encode("utf-8")]
+        # 역할: 한 바퀴 = merge 하나 학습. 가장 자주 붙어 나온 pair를 새 token으로 등록하는 걸 반복함
+        #       vocab이 vocab_size가 될 때까지 (260, 261, ... 순서로 새 token 생김)
         while len(self.id_to_token) < self.vocab_size:
-            raise NotImplementedError("BPETokenizer.train의 병합 루프를 구현하세요.")
+            counts = get_pair_counts(ids)                         # 1) 지금 ids의 이웃 pair 빈도 셈
+            if not counts:                                        #    pair가 하나도 없으면 (ids 길이 0~1) 중단
+                break
+            # 2) 빈도 가장 큰 pair 고름. 빈도 같으면 -ID가 큰 쪽 = ID가 작은 pair가 뽑힘
+            pair = max(counts, key=lambda p: (counts[p], -p[0], -p[1]))
+            if counts[pair] < 2:                                  # 3) 최다 빈도가 1이면 합쳐도 이득 없음 → 중단
+                break
+            new_id = len(self.id_to_token)                        # 4) 새 ID = 현재 vocab 크기 (첫 merge는 260)
+            new_tok = self.id_to_token[pair[0]] + self.id_to_token[pair[1]]  # 두 token의 bytes 이어 붙임 (예: b"a"+b"a"=b"aa")
+            self.id_to_token[new_id] = new_tok                    #    ID → bytes 사전에 등록 (decode가 씀)
+            self.token_to_id[new_tok] = new_id                    #    bytes → ID 사전에 등록
+            self.merges.append(pair)                              #    병합 순서 기록. encode가 이 순서대로 260+k로 다시 적용함
+            ids = merge_pair(ids, pair, new_id)                   # 5) 학습 중인 ids에도 병합 반영 → 다음 바퀴는 합쳐진 상태에서 셈
+
         return self
 
     def save(self, path):
