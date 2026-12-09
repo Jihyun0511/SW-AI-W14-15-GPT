@@ -129,11 +129,12 @@ text
 | 10 | 5 epoch → 10 epoch + best-val (LM2) | 82.18% | LM2 기준 최종 후보 |
 | 11 | **LM12 + 138k, 5 epoch** | **82.18% (val 81.16%)** | test는 LM2 10ep와 동률, val·비용은 LM12 우세 |
 | 12 | LM 코퍼스 1.38M → 4.86M chars, 20ep | 20k 81.92% / 50k 84.06% | backbone 병목 확인 → LM large 채택 |
-| 13 | seed·model ensemble (기존) | 83.16% | LM large 단일(84.06%)이 이미 앞섬 |
+| 13 | LM large + 138k, 5ep | 83.84% | 50k와 차이 없음 → labeled 데이터 포화 |
+| 14 | **LM large 3-model ensemble (20k·50k·138k)** | **84.88%** | 최종 ensemble |
 
 - 선택 원칙: **test 5k 고정, validation으로만 모델·가중치 선택, 한 번에 한 요인만 변경.**
 - 같은 조건의 seed 변동이 약 0.9%p였으므로, 1%p 이내 차이는 단정하지 않고 ensemble로 보완했다.
-- 현재 최고 단일 모델은 **LM large + 50k 5ep 84.06%**다. 138k와 ensemble 결과는 아래에서 갱신한다.
+- 최종 결과는 **단일 LM large + 50k 5ep 84.06%**, **3-model ensemble 84.88%**다.
 
 ### 추가 실험 — 분류 데이터/학습 범위 비교
 
@@ -235,15 +236,19 @@ Basic LM을 2 epoch에서 12, 32 epoch까지 이어서 학습하고, 각 backbon
 
 기존 LM 코퍼스는 1.38M 글자(약 0.8M token)였고 2 epoch만 학습했다. 감성 분류 train 리뷰 137,996개의 **텍스트만**(라벨 미사용) 모아 4.86M 글자(약 2.9M token) 코퍼스를 만들고, 마지막 5%를 LM validation으로 분리해 Basic LM을 처음부터 20 epoch 학습했다.
 
-| backbone | LM 학습 | LM val loss (새 split) | 20k 3ep test | 50k 5ep test |
-|---|---|---:|---:|---:|
-| LM2 | 1.38M chars, 2ep | 6.794 | 75.20% | 80.34% |
-| LM12 | 1.38M chars, 12ep | 6.295 | 78.82% | 79.52% |
-| **LM large** | **4.86M chars, 20ep** | **4.651** | **81.92%** | **84.06%** |
+| backbone | LM 학습 | LM val loss (새 split) | 20k 3ep test | 50k 5ep test | 138k 5ep test |
+|---|---|---:|---:|---:|---:|
+| LM2 | 1.38M chars, 2ep | 6.794 | 75.20% | 80.34% | 81.54% |
+| LM12 | 1.38M chars, 12ep | 6.295 | 78.82% | 79.52% | 82.18% |
+| **LM large** | **4.86M chars, 20ep** | **4.651** | **81.92%** | **84.06%** | **83.84%** |
 
 - 학습 조건: train 131,097 / val 6,899 reviews, train 2,871,042 / val 150,412 tokens, window 22,430 / 1,175, batch 16, lr 3e-4, 20 epoch, 1,409초(MPS). best epoch 20(val 4.6506)으로 아직 val loss가 감소 중이었다.
-- LM loss가 LM12 6.295→4.651로 줄자 분류가 20k에서 78.82→81.92 (+3.10%p), 50k에서 79.52→84.06 (+4.54%p)로 올랐다. **분류 head가 아니라 backbone의 언어 학습량이 천장을 결정한다는 것을 직접 보여준다.**
+- LM loss가 LM12 6.295→4.651로 줄자 분류가 20k에서 78.82→81.92 (+3.10%p), 50k에서 79.52→84.06 (+4.54%p), 138k에서 82.18→83.84 (+1.66%p)로 올랐다. **분류 head가 아니라 backbone의 언어 학습량이 천장을 결정한다는 것을 직접 보여준다.**
+- **50k와 138k의 차이는 84.06% vs 83.84%(0.22%p)로 noise 범위다.** LM large backbone에서는 labeled 데이터를 50k 이상 늘려도 분류가 포화된다.
 - 50k 조건 test: precision [0.840, 0.841], recall [0.838, 0.843], F1 [0.839, 0.842], confusion matrix [[2077, 401], [396, 2126]].
+- 138k 조건 test: precision [0.809, 0.873], recall [0.882, 0.795], F1 [0.844, 0.832], confusion matrix [[2186, 292], [516, 2006]].
+- **LM large 3-model ensemble(20k·50k·138k)은 val 83.92% / test 84.88%**였다. 가중치는 [0.0, 0.55, 0.45]로 validation에서 선택했고, test는 마지막에 한 번만 평가했다.
+- 5-model ensemble(LM2 10ep·LM12 138k 추가)은 val 84.08% / test 84.86%로 3-model과 사실상 같았다. **단순한 3-model을 최종으로 선택했다.**
 - 생성 비교 (prompt `"이 영화는"`, greedy, **eos_id 미적용**):
   - LM12: `이 영화는 처음부터 끝까지 봤다. 정말 재밌게 봤는데...이에요..그렇고...정말 재미있어요~!! 이렇게 재밌다!! 이렇게 재밌다`
   - LM large: `이 영화는 너무 좋다이 영화보고 또 봐도 재밌는 영화이 영화 정말 재미없다이 영화 정말 재미있게 봤어요이 영화 정말 재밌다...`
@@ -289,15 +294,22 @@ AI 사용 자체는 감점 사유가 아닙니다. 사용 사실과 검증 과�
   - BPE는 “가장 자주 붙는 pair를 새 token으로 등록”하는 과정이고, merge 순서와 tie-break가 encode 결과를 결정한다.
   - 분류에서는 마지막 token 하나보다 **리뷰 전체 위치의 logits을 평균**하는 편이 나았고, 선형 head에서는 hidden 평균과 수학적으로 같다.
   - 이 규모에서는 모델을 키우는 것보다 **labeled 데이터를 늘리는 것**(4k→20k→50k→100k→138k)이 더 직접적인 개선이었다.
+  - 하지만 labeled 데이터도 **50k 이후에는 포화**됐다. 결국 분류의 천장은 backbone이 결정했고, LM 코퍼스를 1.38M→4.86M chars로 늘리자 50k 분류가 84.06%까지 올랐다.
   - 사전 학습량(LM 2→12 epoch)도 크게 기여했고, 그 효과는 분류 데이터 규모에 따라 단조롭게 변하지 않았다.
+  - 생성에서 모델은 **EOS를 학습**했고, `generate`에 `eos_id`를 넘겨야 리뷰 경계에서 멈춘다. LM large + `eos_id`는 `이 영화는 너무 좋다` 같은 짧은 리뷰를 만들었다.
+  - temperature·top-k는 분포를 바꾸지만, 모델의 지식이나 문장 품질 자체를 늘리지는 않는다.
   - ensemble은 서로 다른 오류 경향을 가진 모델을 합칠 때 효과가 있었다.
 - 남은 질문:
-  - LM12가 20k에서 +3.6%p, 50k에서 -0.8%p, 138k에서 +0.64%p로 비단조적이었다. 50k 차이는 seed noise였고, 데이터 규모와 LM 학습량의 관계를 여러 seed로 확인할 필요가 있다.
+  - LM large도 20 epoch에서 val loss가 계속 감소했다. 더 학습하거나 모델·context를 키우면 생성과 분류가 더 올라갈까?
+  - labeled 데이터가 50k 이후 포화되는 이유는 무엇일까? LM backbone이 충분히 좋아져서일까, 아니면 NSMC label의 한계일까?
   - mean pooling보다 나은 pooling(attention pooling, MLP head)이 있을까?
   - 형태소 기반 tokenization이 한국어 리뷰에서 BPE보다 유리할까?
-  - test 5k의 표준오차(약 ±0.6%p)를 고려하면 81~82%대 차이는 얼마나 신뢰할 수 있을까?
+  - top-p, repetition penalty, EOS-aware decoding을 비교하면 생성이 더 좋아질까?
+  - test 5k의 표준오차(약 ±0.6%p)를 고려하면 83~85%대 차이는 얼마나 신뢰할 수 있을까?
 - 다시 구현할 때 확인할 것:
   - tokenize 결과를 캐시하고, encode가 병목인지 먼저 측정한다.
+  - 분류 head를 튜닝하기 전에 **LM 코퍼스 크기와 학습량**을 먼저 확인한다.
+  - 생성 평가는 `eos_id`를 포함해 리뷰 경계에서 멈추게 한다.
   - 실험마다 seed, val/test 크기, 학습 범위를 고정하고 로그에 남긴다.
   - model 선택과 ensemble 가중치는 **validation에서만** 결정한다.
   - 한 seed, 한 데이터 규모의 결과로 결론 내리지 않는다. seed noise(약 0.9%p)와 schedule 차이를 함께 본다.
