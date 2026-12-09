@@ -48,19 +48,50 @@ text
 판단한 지점과 틀리기 쉬운 부분을 씁니다.
 
 ### 2.1 BPE (`get_pair_counts`, `merge_pair`, `train`)
+
+- `get_pair_counts`는 `zip(ids, ids[1:])`로 인접 쌍을 세는 dict를 만든다. token 수가 n이면 쌍은 n-1개다.
+- `merge_pair`는 왼쪽부터 훑으면서 pair를 만나면 새 ID 하나를 넣고 **두 칸을 건너뛴다.** 이렇게 해야 `[5, 5, 5]`에서 `(5, 5)`를 겹쳐서 두 번 쓰지 않고 `[99, 5]`가 된다. 입력 리스트를 제자리에서 바꾸지 않고 새 리스트를 반환한다.
+- `train`은 (1) pair 빈도 계산, (2) `key=(count, -p[0], -p[1])`로 최빈 pair 선택, (3) 빈도 2 미만이면 중단, (4) 새 ID `len(id_to_token)` 등록, (5) `id_to_token`·`token_to_id`·`merges` 세 곳 갱신, (6) `merge_pair`로 ids 병합을 반복한다. tie-break 규칙을 지켜야 제공된 vocabulary와 같은 결과가 나온다.
+- 헷갈리기 쉬운 지점: **byte token ID는 `4 + byte`, merge token ID는 `260 + rank`**다. byte offset(4)과 merge 시작 ID(260)를 혼동하면 encode 결과가 완전히 달라진다. 실제로 빠른 tokenize를 만들 때 이 부분을 `b + 260`으로 잘못 써서 200개 샘플이 전부 불일치했고, `b + 4`로 고친 뒤 500개 샘플이 모두 일치했다.
+- 검증: `tests/test_bpe.py`의 예시(겹침, 빈도, tie-break, round-trip)와 `selfcheck --all` 84개 통과. 한글은 UTF-8 3 byte지만 decode에서 byte를 다시 합치므로 원문이 복원된다.
+
 ### 2.2 Dataset (`GPTDatasetV1`)·Embedding
+
+- sliding window는 `range(0, len(token_ids) - max_length, stride)`로 시작 위치를 잡고, input은 `[i, i+max_length)`, target은 한 칸 뒤인 `[i+1, i+max_length+1)`을 넣는다. target에 +1 token이 필요하므로 마지막 시작 위치는 `len - max_length` **미만**까지다.
+- `stride == max_length`면 창이 겹치지 않고, `stride < max_length`면 겹치므로 샘플 수가 늘어난다. 겹침은 같은 token을 여러 번 보는 효과가 있다.
+- Embedding은 token ID `(B, T)`를 `(B, T, C)`로, 위치 `0..T-1`을 `(T, C)`로 바꾼 뒤 브로드캐스팅으로 더한다. 위치 index를 입력과 같은 device에 만들어야 MPS/GPU에서 오류가 없다.
+
 ### 2.3 Attention (single-head, causal multi-head)
+
+- Q/K/V를 `(B, T, d_out)`으로 만든 뒤 `view(B, T, H, D).transpose(1, 2)`로 `(B, H, T, D)`로 나눈다. `(B, T, d_out)`을 바로 `(B, H, T, D)`로 view하면 shape는 맞아도 token과 head가 섞인다.
+- score는 `Q @ K^T / sqrt(D)`다. `sqrt(D)`로 나누지 않으면 차원이 커질수록 score 분산이 커져 softmax가 한쪽으로 포화되고 gradient가 작아진다.
+- causal mask는 상삼각(대각선 제외)을 `-inf`로 가린다. **대각선을 가리면 자기 자신을 볼 수 없어** 현재 token의 정보가 사라진다. `mask[:T, :T]`로 자르는 것도 잊으면 shape가 맞지 않는다.
+- head를 합칠 때는 `transpose(1, 2).contiguous().view(B, T, d_out)` 순서다. transpose 뒤 메모리가 비연속이라 `contiguous()` 없이 view하면 RuntimeError가 난다.
+- 검증: 미래 token을 바꿔도 과거 위치 출력이 변하지 않는지(=`causal`), head 분리·결합 shape, dropout, attention weight 합이 1인지를 테스트로 확인했다.
+
 ### 2.4 Block·GPT (LayerNorm, FeedForward, TransformerBlock, GPTModel, `calc_loss_batch`, generation)
+
+- LayerNorm은 **마지막 차원(feature)** 의 평균·분산으로 정규화한다. batch 차원이 아니다. 분산은 `unbiased=False`로 계산해 `nn.LayerNorm`과 수치를 맞춘다.
+- TransformerBlock은 pre-LN residual 구조다. `shortcut = x → norm1 → att → dropout → +shortcut`, 다시 `shortcut = x → norm2 → ff → dropout → +shortcut` 순서다. shortcut을 빼면 shape 테스트는 통과하지만 residual 테스트에서 잡힌다.
+- FeedForward는 `emb_dim → 4*emb_dim → GELU → emb_dim`. 활성화를 빼면 두 Linear가 하나의 선형 변환이 되어 비선형성 테스트에서 잡힌다.
+- GPTModel은 `tok_emb + pos_emb → drop_emb → trf_blocks → final_norm → out_head` 순서로 `(B, T, V)` logits을 만든다.
+- `calc_loss_batch`는 logits `(B, T, V)`와 target `(B, T)`를 펼쳐 cross entropy를 계산한다. 생성은 `idx`의 뒤쪽 `context_size`개만 넣고, 마지막 위치 logits에서 argmax token을 골라 붙이는 것을 반복한다(`no_grad`).
+
 ### 2.5 분류 (`prepare_for_classification`, `last_token_logits`)
+
+- `prepare_for_classification`은 (1) 모든 parameter 동결, (2) `out_head`를 `emb_dim → 2` Linear로 교체, (3) 마지막 TransformerBlock과 `final_norm`만 다시 학습 가능하게 한다. 전체를 학습하는 것보다 적은 데이터에서 과대적합이 덜했다.
+- `last_token_logits`는 `(input != pad).sum(dim=1) - 1`로 각 샘플의 마지막 유효 위치를 구하고, 그 위치의 logits `(B, 2)`를 모은다. 모든 token이 pad인 샘플은 위치 0을 사용한다. padding을 오른쪽에 붙이므로 마지막 위치가 문장 전체를 본 유일한 위치다.
+- 추가로 **non-pad 위치의 2-class logits을 평균**하는 mean pooling을 비교했다. 리뷰 전체의 감성 신호를 모아 test 75.20%→(50k·5ep에서) 80.34%로 가장 좋았다. `out_head`가 선형이라 hidden state 평균과 logits 평균은 수학적으로 같다(`mean(W·h) = W·mean(h)`).
+- 검증: padding 길이를 바꿔도 마지막 유효 위치의 logits이 같은지(`padding length invariance: True`), 분류 head 교체 후 shape `(B, 2)`, freeze/unfreeze 상태를 확인했다.
 
 ---
 
 ## 3. 검증 결과
 
-- 전체 테스트 결과 (`python tools/selfcheck.py --all`):
-- 초기 loss와 `ln(vocab_size)` 비교: ____ vs ____
-- causal mask 확인 (mask 적용 전·후 attention matrix, 미래 token 변경 실험):
-- tiny-batch overfit: 초기 loss ____ -> 최종 loss ____ (____ step)
+- 전체 테스트 결과 (`python tools/selfcheck.py --all`): **84 passed** (2.1s). BPE round-trip, Dataset shape, attention shape·causal·head 분리, LayerNorm/FFN/Block/GPT shape, 분류 head·freeze 상태를 포함한다.
+- 초기 loss와 `ln(vocab_size)` 비교: Smoke **5.718 vs ln(300)=5.704**, Light 7.094 vs ln(1000)=6.908, Basic **8.161 vs ln(3000)=8.006**. 학습 시작 시 거의 균등분포 예측에서 출발한다는 뜻이다.
+- causal mask 확인 (mask 적용 전·후 attention matrix, 미래 token 변경 실험): 8 token, dropout 0에서 attention row 합은 1.0, **대각선 위쪽(upper triangle) 최댓값은 정확히 0.0**, 대각선 최솟값은 0.133으로 자기 자신은 가리지 않았다. row 0의 weight는 `[1.0, 0, 0, ...]`로 첫 token은 자신만 본다. 4번째 이후 token을 바꿔도 **앞 4개 위치 출력은 변하지 않았고**(allclose True), 뒤쪽 출력은 변했다.
+- tiny-batch overfit: Smoke config, 같은 2개 샘플(2×8 token)을 100 step 반복 → 초기 loss **5.718 → 0.054**. 모델·loss·역전파가 정상이라면 작은 batch를 외울 수 있어야 하고, 실제로 외웠다.
 
 ---
 
@@ -119,6 +150,19 @@ Basic backbone, val 5,000 / test 5,000 고정, mean pooling(non-pad 위치 logit
 - mean hidden과 mean logits은 **완전히 같은 결과**였다. out_head가 bias 없는 선형층이라 `mean_t(W·h_t) = W·mean_t(h_t)`이기 때문이다. pooling 자체를 바꾸려면 비선형 head나 학습 가능한 pooling이 필요하다.
 - 50k 최고 조건 test: precision [0.837, 0.777], recall [0.749, 0.857], F1 [0.791, 0.815], confusion matrix [[1856, 622], [361, 2161]].
 - tokenize 60k 리뷰 394.7초. 학습은 20k 3ep 89.9초 / 20k 5ep 148.8초 / 50k 3ep 209.1초 / 50k 5ep 348.0초 / full FT 166.5초(MPS).
+
+### 추가 실험 — 데이터 규모 확장과 조합
+
+| 조건 | train | val acc | test acc |
+|---|---:|---:|---:|
+| 원래 Basic backbone, 5ep best | 50,000 | 78.80% | 80.34% |
+| LM12 backbone, 5ep best | 50,000 | 78.62% | 79.52% |
+| 원래 Basic backbone, 5ep best | 100,000 | 79.46% | 81.28% |
+
+- train 50k→100k에서 test 80.34%→81.28% (+0.94%p). **labeled 데이터 확장은 100k에서도 아직 유효했다.**
+- LM12 backbone은 20k 조건에서는 75.20%→78.82%로 크게 도왔지만, 50k 조건에서는 79.52%로 원래 backbone(80.34%)보다 낮았다. **backbone 개선과 labeled 데이터 확장은 완전히 독립적인 이득이 아니며, 데이터가 충분해지면 LM 추가 학습의 이점이 줄어든다.**
+- 100k 조건 test: precision [0.829, 0.799], recall [0.784, 0.841], F1 [0.806, 0.819], confusion matrix [[1943, 535], [401, 2121]].
+- 반복 실험을 위해 `tokenizer.encode`와 동일한 id를 내는 빠른 merge 적용으로 token id를 캐시했다(200개 샘플에서 일치 확인). 138k 리뷰 캐시 생성에 566초가 걸렸고, 이후 학습은 tokenize 없이 진행됐다.
 
 ### 추가 실험 — LM 사전 학습 연장
 
