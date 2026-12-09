@@ -124,14 +124,15 @@ text
 | 5 | 마지막 2 block / full FT | 71.52% / 75.60% | 추가 학습 범위 이득 없음 → 마지막 block 유지 |
 | 6 | train 20k → 50k, 5ep best | 80.34% | 데이터 확장 지속 |
 | 7 | LM2 → LM12 backbone (20k) | 75.20% → 78.82% | 저데이터에서 LM12 채택 |
-| 8 | LM12 + 50k | 79.52% (LM2 80.34%) | 데이터가 많으면 LM12 이득 감소 → 대규모는 LM2 |
+| 8 | LM12 + 50k | 79.52% (LM2 80.34%) | 50k 차이는 noise 범위 → 138k에서 재검증 |
 | 9 | train 100k → 138k | 81.28% → 81.54% | 수확 체감 → 전체 데이터에서 중단 |
-| 10 | 5 epoch → 10 epoch + best-val | 82.18% | 최종 단일 모델 |
-| 11 | seed·model ensemble | 82.84% | 최종 ensemble |
+| 10 | 5 epoch → 10 epoch + best-val (LM2) | 82.18% | LM2 기준 최종 후보 |
+| 11 | **LM12 + 138k, 5 epoch** | **82.18% (val 81.16%)** | test는 LM2 10ep와 동률, val·비용은 LM12 우세 |
+| 12 | seed·model ensemble | **83.16%** | 최종 ensemble |
 
 - 선택 원칙: **test 5k 고정, validation으로만 모델·가중치 선택, 한 번에 한 요인만 변경.**
 - 같은 조건의 seed 변동이 약 0.9%p였으므로, 1%p 이내 차이는 단정하지 않고 ensemble로 보완했다.
-- 최종 제출 후보는 **단일 10ep 모델 82.18%** 또는 **6-model ensemble 82.84%**다.
+- 최종 제출 후보는 **단일 LM12 + 138k 5ep 82.18%** 또는 **6-model ensemble 83.16%**다.
 
 ### 추가 실험 — 분류 데이터/학습 범위 비교
 
@@ -180,13 +181,16 @@ Basic backbone, val 5,000 / test 5,000 고정, mean pooling(non-pad 위치 logit
 | 원래 Basic backbone, 5ep best | 50,000 | 78.80% | 80.34% |
 | LM12 backbone, 5ep best | 50,000 | 78.62% | 79.52% |
 | 원래 Basic backbone, 5ep best | 100,000 | 79.46% | 81.28% |
-| **원래 Basic backbone, 5ep best** | **137,996 (전체)** | **80.08%** | **81.54%** |
+| 원래 Basic backbone, 5ep best | 137,996 (전체) | 80.08% | 81.54% |
+| **LM12 backbone, 5ep best** | **137,996 (전체)** | **81.16%** | **82.18%** |
 
 - train 50k→100k에서 test 80.34%→81.28% (+0.94%p), 100k→138k에서 81.54% (+0.26%p). **labeled 데이터 확장은 100k 이후에는 이득이 줄었다.**
-- LM12 backbone은 20k 조건에서는 75.20%→78.82%로 크게 도왔지만, 50k 조건에서는 79.52%로 원래 backbone(80.34%)보다 낮았다. **backbone 개선과 labeled 데이터 확장은 완전히 독립적인 이득이 아니며, 데이터가 충분해지면 LM 추가 학습의 이점이 줄어든다.**
+- LM12 backbone은 20k 조건에서는 75.20%→78.82%로 크게 도왔지만, 50k 조건에서는 79.52%로 원래 backbone(80.34%)보다 낮았다. 그래서 처음에는 “데이터가 충분해지면 LM 추가 학습의 이점이 줄어든다”고 해석했다.
+- **그러나 138k에서 다시 실험하자 LM12 5ep가 val 81.16% / test 82.18%로, LM2 5ep(80.08% / 81.54%)보다 높았다.** 50k의 역전은 데이터 규모 효과라기보다 **단일 seed noise 또는 schedule 차이**로 보는 것이 타당하다. 20k/50k/138k를 관통하는 단조 관계는 확인되지 않았다.
 - 100k 조건 test: precision [0.829, 0.799], recall [0.784, 0.841], F1 [0.806, 0.819], confusion matrix [[1943, 535], [401, 2121]].
-- 138k 조건 test: precision [0.788, 0.847], recall [0.858, 0.774], F1 [0.822, 0.809], confusion matrix [[2125, 353], [570, 1952]].
-- 100k·138k·LM12 모델의 logits을 평균한 ensemble은 val에서 가중치를 골랐을 때 test **82.12%**였다. 단일 최고(81.54%)보다 +0.58%p.
+- LM2 138k 조건 test: precision [0.788, 0.847], recall [0.858, 0.774], F1 [0.822, 0.809], confusion matrix [[2125, 353], [570, 1952]].
+- LM12 138k 조건 test: precision [0.797, 0.850], recall [0.859, 0.785], F1 [0.827, 0.816], confusion matrix [[2128, 350], [541, 1981]].
+- 100k·138k·LM12 모델의 logits을 평균한 ensemble은 val에서 가중치를 골랐을 때 5-model test **82.96%**, 6-model test **83.16%**였다. 단일 최고(82.18%)보다 +0.78~0.98%p.
 - 반복 실험을 위해 `tokenizer.encode`와 동일한 id를 내는 빠른 merge 적용으로 token id를 캐시했다(200개 샘플에서 일치 확인). 138k 리뷰 캐시 생성에 566초가 걸렸고, 이후 학습은 tokenize 없이 진행됐다.
 
 ### 추가 실험 — seed·epoch ensemble
@@ -199,14 +203,17 @@ Basic backbone, val 5,000 / test 5,000 고정, mean pooling(non-pad 위치 logit
 | seed 43 | 5 | 80.14% | 81.88% |
 | seed 44 | 5 | 80.40% | 82.42% |
 | seed 42 | 10 | **81.04%** | 82.18% |
+| LM12, seed 42 | 5 | **81.16%** | 82.18% |
 | 4-model ensemble (3 seed + 10ep) | — | 81.78% | 82.66% |
-| **6-model ensemble (+100k, LM12)** | — | **81.92%** | **82.84%** |
+| 5-model ensemble (+LM12 138k) | — | 82.14% | 82.96% |
+| **6-model ensemble (+100k)** | — | **82.26%** | **83.16%** |
 
 - 같은 조건·다른 seed의 test가 81.54~82.42%로 **약 0.9%p 흔들렸다.** test 5k의 표준오차를 생각하면 단일 seed 차이만으로 우열을 논하기 어렵다.
 - 10 epoch는 epoch 8(val loss 0.4188)이 best였고, 5 epoch(0.4327)보다 val이 +0.96%p 올랐다. 더 학습하되 best-val을 고르는 것이 여전히 유효했다.
-- 4-model ensemble은 val 81.78% / test 82.66%, 6-model ensemble은 val 81.92% / test 82.84%였다. **가중치는 validation에서만 grid search했고 test는 마지막에 한 번만 평가했다.**
-- 6-model test: precision [0.808, 0.852], recall [0.858, 0.799], F1 [0.832, 0.824], confusion matrix [[2127, 351], [507, 2015]].
-- 138k 5 epoch 학습은 약 915초, 10 epoch는 약 3.9시간이 걸렸다(시스템 부하 변동 큼).
+- **LM12 138k 5ep는 test 82.18%로 LM2 10ep와 동률이지만, val은 81.16% vs 81.04%, epoch는 5 vs 10으로 더 효율적이다.**
+- 4-model은 val 81.78% / test 82.66%, 5-model은 82.14% / 82.96%, 6-model은 82.26% / 83.16%였다. **가중치는 validation에서만 grid search했고 test는 마지막에 한 번만 평가했다.**
+- 6-model test: precision [0.806, 0.861], recall [0.870, 0.794], F1 [0.837, 0.826], confusion matrix [[2155, 323], [519, 2003]].
+- 138k 5 epoch 학습은 약 915~960초, 10 epoch는 약 3.9시간이 걸렸다(시스템 부하 변동 큼).
 
 ### 추가 실험 — LM 사전 학습 연장
 
@@ -219,7 +226,8 @@ Basic LM을 2 epoch에서 12, 32 epoch까지 이어서 학습하고, 각 backbon
 | 32 | 5.607 | 77.95% | 78.12% |
 
 - LM loss 6.806→5.595로 줄자 분류 test가 75.20%→78.82% (+3.62%p)로 올랐다. **분류 head를 튜닝하는 것만큼 backbone의 사전 학습량이 중요했다.**
-- 12→32 epoch는 LM val loss 5.607로 오히려 조금 나빠졌고 분류도 78.12%로 하락했다. 1.38M char 코퍼스에서는 12 epoch 부근이 적정이었다.
+- 같은 LM12 backbone을 **138k 분류**에 5 epoch 적용하자 val 81.16% / test 82.18%로, LM2 5ep(80.08% / 81.54%)보다 높았다. **20k에서의 이득이 50k에서 사라졌다가 138k에서 다시 나타난 것**이라, 50k 한 번의 결과로 “데이터가 많으면 LM12가 불리하다”고 일반화할 수 없었다.
+- 12→32 epoch는 LM val loss 5.607로 오히려 조금 나빠졌고 분류도 78.12%로 하락했다. 1.38M char 코퍼스에서는 LM loss 기준 12 epoch 부근이 적정이었다.
 - 같은 MPS에서도 시스템 메모리 압박에 따라 epoch당 시간이 크게 달라졌다(정상 약 21초/epoch, 부하 시 약 340초/epoch).
 
 ---
@@ -259,10 +267,10 @@ AI 사용 자체는 감점 사유가 아닙니다. 사용 사실과 검증 과�
   - BPE는 “가장 자주 붙는 pair를 새 token으로 등록”하는 과정이고, merge 순서와 tie-break가 encode 결과를 결정한다.
   - 분류에서는 마지막 token 하나보다 **리뷰 전체 위치의 logits을 평균**하는 편이 나았고, 선형 head에서는 hidden 평균과 수학적으로 같다.
   - 이 규모에서는 모델을 키우는 것보다 **labeled 데이터를 늘리는 것**(4k→20k→50k→100k→138k)이 더 직접적인 개선이었다.
-  - 사전 학습량(LM 2→12 epoch)도 크게 기여했지만, labeled 데이터가 충분해지면 그 이득이 줄어든다.
+  - 사전 학습량(LM 2→12 epoch)도 크게 기여했고, 그 효과는 분류 데이터 규모에 따라 단조롭게 변하지 않았다.
   - ensemble은 서로 다른 오류 경향을 가진 모델을 합칠 때 효과가 있었다.
 - 남은 질문:
-  - LM12가 20k에서는 +3.6%p인데 50k에서는 오히려 -0.8%p였던 이유를 더 통제된 실험으로 확인할 수 있을까?
+  - LM12가 20k에서 +3.6%p, 50k에서 -0.8%p, 138k에서 +0.64%p로 비단조적이었다. 50k 차이는 seed noise였고, 데이터 규모와 LM 학습량의 관계를 여러 seed로 확인할 필요가 있다.
   - mean pooling보다 나은 pooling(attention pooling, MLP head)이 있을까?
   - 형태소 기반 tokenization이 한국어 리뷰에서 BPE보다 유리할까?
   - test 5k의 표준오차(약 ±0.6%p)를 고려하면 81~82%대 차이는 얼마나 신뢰할 수 있을까?
@@ -270,4 +278,5 @@ AI 사용 자체는 감점 사유가 아닙니다. 사용 사실과 검증 과�
   - tokenize 결과를 캐시하고, encode가 병목인지 먼저 측정한다.
   - 실험마다 seed, val/test 크기, 학습 범위를 고정하고 로그에 남긴다.
   - model 선택과 ensemble 가중치는 **validation에서만** 결정한다.
+  - 한 seed, 한 데이터 규모의 결과로 결론 내리지 않는다. seed noise(약 0.9%p)와 schedule 차이를 함께 본다.
   - padding 길이를 바꿔도 마지막 유효 위치 logits이 같은지 확인한다.
