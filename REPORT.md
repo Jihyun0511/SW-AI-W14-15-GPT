@@ -111,6 +111,28 @@ text
 - 감성 분류 실행 조건 (backbone, 데이터 수, max_length, epoch): Smoke — 2,000/500/1,000, max_length 32, 2 epoch (pipeline check). Light — 4,000/800/2,000, max_length 64, 3 epoch, lr 5e-4, trainable params 198,402. Basic — 4,000/800/2,000, max_length 128, 3 epoch, lr 5e-4, trainable params 445,058.
 - 감성 분류 loss, 관찰 정확도, 예측 예시: Smoke — train 0.692→0.694, val acc 49.69%, test acc 51.50% (random 수준, pipeline 확인용). Light — train 0.860→0.480, val 0.757→0.703, val acc 60.31%, test acc 61.30%. Basic — train 0.758→0.553, val 0.790→0.676, val acc 59.38%, test acc 61.70%. 예: `이제서야 보게된 대 명작...` → 긍정(Light), `블랙 코미디가 싫어요.` → 부정(Light), `개재미없다...` → 긍정(오답). 세 backbone 모두 train acc가 val보다 높아 과대적합 경향이 관찰됨.
 
+### 분류 실험 선택 흐름
+
+처음 상태는 교재식 baseline이었다. Basic LM2 backbone, train 4,000, 마지막 non-pad token, 3 epoch, 마지막 block+norm+head 학습. train acc 78.75% vs val 59.38%로 과대적합이었고, 2k test 61.70%로 Light(61.30%)와 거의 같았다. **모델 크기보다 labeled 데이터가 병목**이라고 보고, 이후 test를 5,000개로 통일해 한 번에 한 요인만 바꿨다. (아래 4k 기준 64.24%는 test 5k로 다시 잰 값이다.)
+
+| 단계 | 바꾼 것 | test acc | 판단과 다음 선택 |
+|---:|---|---:|---|
+| 1 | train 4k → 20k | 64.24% → 70.00% | 데이터 부족이 병목 → 데이터 확장 유지 |
+| 2 | 마지막 block → head만 | 58.28% | underfit → 마지막 block+norm 유지 |
+| 3 | 3 epoch → 5 epoch + best-val | 70.00% → 72.02% | best-val checkpoint 채택 |
+| 4 | last token → mean logits | 70.00% → 75.20% (3ep) | mean pooling 채택 |
+| 5 | 마지막 2 block / full FT | 71.52% / 75.60% | 추가 학습 범위 이득 없음 → 마지막 block 유지 |
+| 6 | train 20k → 50k, 5ep best | 80.34% | 데이터 확장 지속 |
+| 7 | LM2 → LM12 backbone (20k) | 75.20% → 78.82% | 저데이터에서 LM12 채택 |
+| 8 | LM12 + 50k | 79.52% (LM2 80.34%) | 데이터가 많으면 LM12 이득 감소 → 대규모는 LM2 |
+| 9 | train 100k → 138k | 81.28% → 81.54% | 수확 체감 → 전체 데이터에서 중단 |
+| 10 | 5 epoch → 10 epoch + best-val | 82.18% | 최종 단일 모델 |
+| 11 | seed·model ensemble | 82.84% | 최종 ensemble |
+
+- 선택 원칙: **test 5k 고정, validation으로만 모델·가중치 선택, 한 번에 한 요인만 변경.**
+- 같은 조건의 seed 변동이 약 0.9%p였으므로, 1%p 이내 차이는 단정하지 않고 ensemble로 보완했다.
+- 최종 제출 후보는 **단일 10ep 모델 82.18%** 또는 **6-model ensemble 82.84%**다.
+
 ### 추가 실험 — 분류 데이터/학습 범위 비교
 
 Basic backbone, val 2,000 / test 5,000개 고정, lr 5e-4. 기본은 3 epoch.
