@@ -54,7 +54,7 @@ text
 | text → token (BPE) | 글자를 UTF-8 byte로 쪼개고, 자주 붙는 쌍을 새 token으로 합침 | 문자열 → token ID 목록 | 모델은 숫자만 계산할 수 있고, byte 단위라 어떤 글자도 `<unk>` 없이 표현됩니다. |
 | token → Dataset | `max_length` 창을 `stride`씩 밀며 input과 한 칸 민 target을 만듦 | token ID → (B, T), (B, T) | GPT의 문제는 "다음 token 맞히기"라서 원문을 한 칸 밀면 정답이 됩니다. 레이블 없이 학습할 수 있습니다 (자기 지도 학습). |
 | Dataset → Embedding | token ID마다 벡터를 꺼내고 위치 벡터를 더함 | (B, T) → (B, T, C) | token 번호는 뜻이 없는 이름표라서, 벡터로 바꿔야 비교·섞기가 가능합니다. 위치 벡터가 없으면 순서를 구분하지 못합니다. |
-| Embedding → attention | 각 token이 앞 token들을 얼마나 참고할지(q·k) 비율을 구해 v를 섞음 | (B, T, C) → (B, T, C) | embedding 직후 벡터에는 문맥이 없습니다. attention이 앞 token 정보를 섞어 문맥 벡터를 만들고, causal mask로 미래 token(= 앞 위치의 정답)을 가립니다. |
+| Embedding → attention | 각 token이 앞 token들을 얼마나 참고할지(q·k) 비율을 구해 v를 섞음 | (B, T, C) → (B, T, C) | embedding 직후 벡터에는 문맥이 없습니다. attention이 앞 token 정보를 섞어 문맥 벡터를 만들고, causal mask로 뒤쪽의 정답 token을 가립니다. |
 | attention → GPT | LayerNorm·attention·FeedForward·shortcut을 묶은 Block을 쌓고 out_head로 점수를 냄 | (B, T, C) → (B, T, V) | Block을 쌓을수록 섞인 정보를 다시 섞어 복잡한 관계를 담고, out_head가 위치마다 다음 token 후보별 점수를 냅니다. |
 | GPT → loss | 점수와 target으로 cross entropy를 계산하고 backward로 모든 W를 수정 | (B·T, V), (B·T) → 숫자 하나 | 정답 확률이 낮을수록 벌점이 커지고, 그 벌점이 embedding부터 out_head까지 모든 parameter를 고치는 신호가 됩니다. |
 | GPT → classification | backbone은 그대로 두고 out_head를 2-class로 바꿔 마지막 non-pad 위치 점수를 씀 | (B, T) → (B, 2) | 사전 학습한 언어 능력을 재사용해 적은 레이블로 분류합니다. causal 구조에서는 마지막 유효 token만 문장 전체를 봅니다. |
@@ -78,7 +78,7 @@ text
 |---|---|---|---|
 | 단위 테스트 | `pytest tests/ -v` | **84 passed** (Day 2~7: 73, Day 8: 11) | 모든 TODO 구현 동작 |
 | 초기 loss | Smoke, 학습 전 | **5.861** (ln 300 = 5.704) | 무작위 예측이 ln(V) 근처인지 |
-| causal mask | MultiHeadAttention, T=5 | 대각선 위 weight 전부 0, 미래 token을 바꿔도 과거 출력 동일 **True** | 미래 정보가 새지 않는지 |
+| causal mask | MultiHeadAttention, T=5 | 대각선 위 weight 전부 0, 뒤쪽 정답 token을 바꿔도 앞쪽 출력 동일 **True** | 정답 정보가 새지 않는지 |
 | tiny-batch overfit | batch 1개, 200 step | **5.718 → 0.0030** | loss에서 모든 parameter까지 기울기가 연결되는지 |
 
 ---
