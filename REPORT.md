@@ -167,6 +167,25 @@ Basic backbone, val 5,000 / test 5,000 고정, mean pooling(non-pad 위치 logit
 - 100k·138k·LM12 모델의 logits을 평균한 ensemble은 val에서 가중치를 골랐을 때 test **82.12%**였다. 단일 최고(81.54%)보다 +0.58%p.
 - 반복 실험을 위해 `tokenizer.encode`와 동일한 id를 내는 빠른 merge 적용으로 token id를 캐시했다(200개 샘플에서 일치 확인). 138k 리뷰 캐시 생성에 566초가 걸렸고, 이후 학습은 tokenize 없이 진행됐다.
 
+### 추가 실험 — seed·epoch ensemble
+
+138k 전체 train, mean logits, 마지막 block+norm, lr 5e-4. best-val은 val loss 기준.
+
+| 모델 | epoch | val acc | test acc |
+|---|---:|---:|---:|
+| seed 42 | 5 | 80.08% | 81.54% |
+| seed 43 | 5 | 80.14% | 81.88% |
+| seed 44 | 5 | 80.40% | 82.42% |
+| seed 42 | 10 | **81.04%** | 82.18% |
+| 4-model ensemble (3 seed + 10ep) | — | 81.78% | 82.66% |
+| **6-model ensemble (+100k, LM12)** | — | **81.92%** | **82.84%** |
+
+- 같은 조건·다른 seed의 test가 81.54~82.42%로 **약 0.9%p 흔들렸다.** test 5k의 표준오차를 생각하면 단일 seed 차이만으로 우열을 논하기 어렵다.
+- 10 epoch는 epoch 8(val loss 0.4188)이 best였고, 5 epoch(0.4327)보다 val이 +0.96%p 올랐다. 더 학습하되 best-val을 고르는 것이 여전히 유효했다.
+- 4-model ensemble은 val 81.78% / test 82.66%, 6-model ensemble은 val 81.92% / test 82.84%였다. **가중치는 validation에서만 grid search했고 test는 마지막에 한 번만 평가했다.**
+- 6-model test: precision [0.808, 0.852], recall [0.858, 0.799], F1 [0.832, 0.824], confusion matrix [[2127, 351], [507, 2015]].
+- 138k 5 epoch 학습은 약 915초, 10 epoch는 약 3.9시간이 걸렸다(시스템 부하 변동 큼).
+
 ### 추가 실험 — LM 사전 학습 연장
 
 Basic LM을 2 epoch에서 12, 32 epoch까지 이어서 학습하고, 각 backbone으로 분류(20k, mean pooling, 3 epoch)를 비교했다.
