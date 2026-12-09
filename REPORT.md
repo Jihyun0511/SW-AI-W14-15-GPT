@@ -69,7 +69,6 @@ text
 | Dataset·Embedding | `range(0, len − max_length, stride)` 창마다 input과 한 칸 민 target을 만들고, token·position embedding을 더합니다. | target이 한 칸 더 필요해 끝값이 `len − max_length`입니다. 위치 벡터가 없으면 순서를 구분하지 못합니다. |
 | Attention | `softmax(mask(q·kᵀ) / √D) @ v`. 결과는 다음 token 확률이 아니라 앞 token을 참고하는 비율로 v를 섞은 문맥 벡터입니다. | mask는 softmax 전에 `-inf`로, 대각선은 가리지 않습니다. head 분리는 `view(B,T,H,D)` 후 `transpose(1,2)`, 결합 전 `contiguous()`가 필요합니다. |
 | Block·GPT | `x + att(norm1(x))` → `x + ff(norm2(x))`를 쌓고 out_head로 (B, T, V) 점수를 냅니다. loss는 `(B·T, V)`, `(B·T)`로 펼쳐 cross entropy를 계산합니다. | LayerNorm은 마지막 축·`unbiased=False`, FFN에는 GELU가 있어야 비선형이 됩니다. 위치 인덱스는 입력과 같은 device에, 생성은 `context_size`만큼 잘라 넣습니다. |
-| 분류 | 전체를 동결하고 out_head를 `Linear(emb_dim, 2)`로 교체한 뒤 마지막 Block·final_norm만 학습합니다. 샘플마다 마지막 non-pad 위치의 점수를 씁니다. | causal 구조라 문장 전체를 본 건 마지막 유효 token뿐입니다. 교재의 `[:, -1, :]`은 짧은 리뷰에서 pad 자리를 읽습니다. |
 
 ---
 
