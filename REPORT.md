@@ -158,10 +158,13 @@ Basic backbone, val 5,000 / test 5,000 고정, mean pooling(non-pad 위치 logit
 | 원래 Basic backbone, 5ep best | 50,000 | 78.80% | 80.34% |
 | LM12 backbone, 5ep best | 50,000 | 78.62% | 79.52% |
 | 원래 Basic backbone, 5ep best | 100,000 | 79.46% | 81.28% |
+| **원래 Basic backbone, 5ep best** | **137,996 (전체)** | **80.08%** | **81.54%** |
 
-- train 50k→100k에서 test 80.34%→81.28% (+0.94%p). **labeled 데이터 확장은 100k에서도 아직 유효했다.**
+- train 50k→100k에서 test 80.34%→81.28% (+0.94%p), 100k→138k에서 81.54% (+0.26%p). **labeled 데이터 확장은 100k 이후에는 이득이 줄었다.**
 - LM12 backbone은 20k 조건에서는 75.20%→78.82%로 크게 도왔지만, 50k 조건에서는 79.52%로 원래 backbone(80.34%)보다 낮았다. **backbone 개선과 labeled 데이터 확장은 완전히 독립적인 이득이 아니며, 데이터가 충분해지면 LM 추가 학습의 이점이 줄어든다.**
 - 100k 조건 test: precision [0.829, 0.799], recall [0.784, 0.841], F1 [0.806, 0.819], confusion matrix [[1943, 535], [401, 2121]].
+- 138k 조건 test: precision [0.788, 0.847], recall [0.858, 0.774], F1 [0.822, 0.809], confusion matrix [[2125, 353], [570, 1952]].
+- 100k·138k·LM12 모델의 logits을 평균한 ensemble은 val에서 가중치를 골랐을 때 test **82.12%**였다. 단일 최고(81.54%)보다 +0.58%p.
 - 반복 실험을 위해 `tokenizer.encode`와 동일한 id를 내는 빠른 merge 적용으로 token id를 캐시했다(200개 샘플에서 일치 확인). 138k 리뷰 캐시 생성에 566초가 걸렸고, 이후 학습은 tokenize 없이 진행됐다.
 
 ### 추가 실험 — LM 사전 학습 연장
